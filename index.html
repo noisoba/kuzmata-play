@@ -4,10 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0c1016">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
   <meta name="description" content="Ночная 3D-игра про Кузьму, зелёные порталы и Тбилиси.">
   <title>KuzmaTA 0.5</title>
-  <script type="module" crossorigin src="./assets/index-D3bl9BzU.js"></script>
+  <script type="module" crossorigin src="./assets/index-DvxSQsba.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-MnOWjmvS.css">
 </head>
 <body>
@@ -16,7 +18,11 @@
     <div class="vignette"></div>
     <header class="topbar">
       <button id="brand" class="brand" type="button" aria-label="Меню"><span class="brand-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 13h6l-1 9 9-12h-6z"/></svg></span><span>KuzmaTA 0.5<span class="brand-sub">TBILISI AFTER DARK</span></span></button>
-      <div class="top-actions"><button id="mute" class="icon-button" aria-label="Выключить звук"></button><button id="pause" class="icon-button" aria-label="Пауза"></button></div>
+      <div class="top-actions">
+        <button id="fullscreen" class="icon-button" type="button" aria-label="На весь экран"></button>
+        <button id="mute" class="icon-button" aria-label="Выключить звук"></button>
+        <button id="pause" class="icon-button" aria-label="Пауза"></button>
+      </div>
     </header>
 
     <section id="intro" class="intro" aria-labelledby="title">

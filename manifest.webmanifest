@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "KuzmaTA",
+  "short_name": "KuzmaTA",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#10111a",
+  "theme_color": "#0c1016",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
