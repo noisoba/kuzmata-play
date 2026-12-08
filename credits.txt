@@ -1,0 +1,122 @@
+KuzmaTA · Sources and licenses
+
+Streets and footprints © OpenStreetMap contributors, ODbL
+https://www.openstreetmap.org/copyright
+
+Elevation: Mapzen / AWS Terrain Tiles, accessed December 8, 2026
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+Tesla Model Y Performance (2026) by BloxBloger, adapted by James Almeida.
+The game changes the paint, wheel rig, number plates and lighting.
+Creative Commons Attribution-NonCommercial 4.0 International
+https://sketchfab.com/3d-models/2026-tesla-model-y-performance-8a0bc252f9da4015a02a7bd99efd4847
+https://github.com/jamesalmeida/Tesla-Infotainment/blob/main/public/car-models/tesla-model-y-2026.glb
+https://creativecommons.org/licenses/by-nc/4.0/
+
+Sam human model and locomotion by Innerscene / MakeHuman, CC0 1.0.
+The game adapts clothing, facial hair and headwear.
+https://www.innerscene.com/tools/library/3d-parts/locomotion-collection-sam-3d-person-animated-dc23800f
+
+Original face studies for fictional Tbilisi pedestrians and patrol officers.
+Visual reference: Adam Jones, Man in Street and Market Vendor, Old Town, Tbilisi (2015).
+https://commons.wikimedia.org/wiki/File:Man_in_Street_-_Old_Town_-_Tbilisi_-_Georgia_(18493719499)_(2).jpg
+https://commons.wikimedia.org/wiki/File:Market_Vendor_-_Old_Town_-_Tbilisi_-_Georgia_(18059223533)_(2).jpg
+Visual reference: x-rain, Faces of Tbilisi, Tbilisoba street photography.
+https://peakd.com/hive-194913/@x-rain/faces-of-tbilisi-street-photography-from-georgia
+Visual references: Georgian Ministry of Internal Affairs, Tbilisi patrol inspectors (2024);
+Interpressnews, patrol uniform photographs (2019).
+https://mia.police.ge/en/sapatrulo-politsiis-patrul-inspeqtorebi-tbilisis-210-sadjaro-skolis-mostsavleebs-shekhvdnen/16183
+https://www.interpressnews.ge/ka/article/556818-sapatrulo-policiis-tanamshromlebs-axali-uniporma-akvt/
+Kuzma's face and cap are based on the supplied KuzmaTA character references.
+The face and iris textures are derived from that portrait and mapped onto the rig.
+
+Walking and running motion capture from the Carnegie Mellon University Graphics Lab
+Motion Capture Database, funded by NSF EIA-0196217.
+Trials 07_01, 16_21, 16_36 and 16_45, BVH conversion by Bruce Hahne.
+https://mocap.cs.cmu.edu/
+https://github.com/una-dinosauria/cmu-mocap/blob/master/READMEFIRST.txt
+
+Tree Small 02 by Rico Cilliers, Poly Haven, CC0 1.0.
+Geometry and textures optimized for the browser.
+https://polyhaven.com/a/tree_small_02
+
+Visual references for the modeled bars:
+https://supertrampsworldwide.com/garagetbi
+https://supertrampsworldwide.com/bartbilisi
+https://buro.ge/
+
+Street-level photo references for the bar facades:
+https://yandex.com.ge/maps/org/supertramp_garage_tbilisi/219209885354/gallery/
+https://yandex.com.ge/maps/org/supertramp_bar_tbilisi/103135977519/gallery/
+https://yandex.com/maps/org/byuro_bar/59384724149/gallery/
+
+Rustaveli pavilion and Vera streetscape visual references
+https://commons.wikimedia.org/wiki/File:Metro_Rustaveli.jpg
+https://visit-tbilisi.com/vera/
+
+Landmark references
+https://www.openstreetmap.org/node/4346238095
+https://georgia.travel/tbilisi-television-tower-tv-tower
+
+Tbilisi patrol car visual reference: photograph by Upwinxp
+https://commons.wikimedia.org/wiki/File:%C5%A0koda_Octavia_IV_police_car,_Tbilisi.jpg
+OSM pedestrian crossing locations are included in the street map credits above.
+
+Uniform reference: Georgian Intellectual Property Center, patrol police clothing
+https://www.sakpatenti.gov.ge/media/publication_pdf/242013e.pdf#page=18
+Architecture references for Vera
+https://commons.wikimedia.org/wiki/Category:Leo_Kiacheli_street,_Tbilisi
+https://visit-tbilisi.com/vera/
+
+Photo-scanned street materials from Poly Haven, CC0 1.0.
+https://polyhaven.com/a/asphalt_03
+https://polyhaven.com/a/pavement_04
+https://polyhaven.com/a/grey_plaster_02
+https://polyhaven.com/a/red_bricks_04
+
+Recorded sound effects and ambiences, edited and mixed for KuzmaTA (all CC0):
+Asphalt footsteps — audioninja001, footsteps-concrete-asphalt.wav
+https://freesound.org/s/455056/
+Stone footsteps — Fission9, Hiking Boot Footsteps on Stone
+https://freesound.org/s/521590/
+Wood floor footsteps — sillygrizzlies, Walking Footsteps on Wood
+https://freesound.org/s/635058/
+City ambience — BonnyOrbit, Backyard in city at noon.wav
+https://freesound.org/s/380844/
+Bar ambience — SoundsExciting, bar chatter
+https://freesound.org/s/543913/
+Electric drive — justVova, Acceleration of an electric car
+https://freesound.org/s/761685/
+Bus motor — qubodup, Bus Motor/Engine Sound Loop
+https://freesound.org/s/54909/
+Car door — egomassive, CarDoor.ogg, based on recordings by DCPoke and Coltures
+https://freesound.org/s/536734/
+Car impact — squareal, Car Crash
+https://freesound.org/s/237375/
+Clothing — xkeril, Clothes movements (walking foley)
+https://freesound.org/s/788342/
+Soft impact — KoimeMatsuchiya, Soft Impact - Pillow Hit
+https://freesound.org/s/872227/
+Glass and drink — madcowzack, Pour Shot Drink Slam.wav
+https://freesound.org/s/418883/
+Patrol siren: ThePeasantJoe, SS2000_wail_seamless (CC0).
+https://freesound.org/s/800708/
+Rolling tires: excerpt of highway interior recording by bmacphail (CC0).
+https://freesound.org/s/795866/
+Horn: Godot Truck Town demo, distributed under the project's MIT license.
+https://github.com/godotengine/godot-demo-projects/tree/master/3d/truck_town
+Tire slip: Tires Squeaking by RutgerMuller (CC0). Drive layer derived from bmacphail's hybrid recording.
+https://freesound.org/s/104026/
+
+Patrol vehicle body and wheels: Skoda Octavia RS by vershinin.nvkz, CC BY 4.0.
+https://sketchfab.com/3d-models/skoda-octavia-rs-852ea89f86e647998b11b7eb9cac6f8a
+https://creativecommons.org/licenses/by/4.0/
+Adapted for KuzmaTA: selected body and wheel variants, separated and rigged wheels, optimized geometry, repainted materials, added Georgian patrol markings and lightbar.
+
+Patrol uniform visual reference: Georgian patrol uniform presentation, Interpressnews (18 July 2019). In-game jacket artwork drawn for KuzmaTA.
+https://www.interpressnews.ge/ka/article/556818-sapatrulo-policiis-tanamshromlebs-axali-uniporma-akvt/
+
+Buro interior paintings, public domain reproductions from Wikimedia Commons:
+Jacques-Louis David, Napoleon Crossing the Alps (Malmaison version) — https://commons.wikimedia.org/wiki/File:David_-_Napoleon_crossing_the_Alps_-_Malmaison1.jpg
+El Greco, The Nobleman with His Hand on His Chest — https://commons.wikimedia.org/wiki/File:El_Greco_-_Nobleman_with_his_Hand_on_his_Chest_-_WGA10463.jpg
