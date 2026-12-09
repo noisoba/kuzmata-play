@@ -9,8 +9,8 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <meta name="description" content="Ночная 3D-игра про Кузьму, зелёные порталы и Тбилиси.">
   <title>KuzmaTA 0.5</title>
-  <script type="module" crossorigin src="./assets/index-DvxSQsba.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-MnOWjmvS.css">
+  <script type="module" crossorigin src="./assets/index-B0-dmENv.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BqqFOF1r.css">
 </head>
 <body>
   <main id="game">
@@ -38,26 +38,30 @@
     </section>
 
     <section id="hud" hidden aria-label="Игровой интерфейс">
-      <div class="objective">
-        <div class="objective-icon">✦</div>
-        <div><small id="task-type">STARLINK / ВХОДЯЩЕЕ</small><strong id="task-title"></strong><span id="task-detail"></span></div>
+      <div class="hud-status">
+        <div class="objective">
+          <div class="objective-icon">✦</div>
+          <div><small id="task-type">STARLINK / ВХОДЯЩЕЕ</small><strong id="task-title"></strong><span id="task-detail"></span></div>
+        </div>
+        <div class="meters">
+          <div class="meter"><label>ЭНЕРГИЯ <b id="energy-value">100%</b></label><div><i id="energy"></i></div></div>
+          <div class="meter intox"><label>ОПЬЯНЕНИЕ <b id="intox-value">0%</b></label><div><i id="intox"></i></div></div>
+          <div class="score"><strong id="score">0</strong><span>ОЧКИ <small id="best"></small></span></div>
+        </div>
+        <div id="toast" class="toast" aria-live="polite" hidden></div>
       </div>
-      <div class="radar"><canvas id="map" width="152" height="152" aria-label="Мини-карта"></canvas><span>ТБИЛИСИ</span></div>
-      <div id="wanted" class="wanted" aria-label="Розыск"><span id="arrest-timer" aria-live="polite"></span><span>РОЗЫСК</span><b>◇ ◇</b></div>
-      <div class="meters">
-        <div class="meter"><label>ЭНЕРГИЯ <b id="energy-value">100%</b></label><div><i id="energy"></i></div></div>
-        <div class="meter intox"><label>ОПЬЯНЕНИЕ <b id="intox-value">0%</b></label><div><i id="intox"></i></div></div>
-        <div class="score"><strong id="score">0</strong><span>ОЧКИ <small id="best"></small></span></div>
+      <div class="hud-nav">
+        <div class="radar"><canvas id="map" width="152" height="152" aria-label="Мини-карта"></canvas><span>ТБИЛИСИ</span></div>
+        <button id="city-map" class="map-button secondary" aria-label="Открыть карту">⌖ <span>КАРТА</span></button>
+        <div id="wanted" class="wanted" aria-label="Розыск"><span id="arrest-timer" aria-live="polite"></span><span>РОЗЫСК</span><b>◇ ◇</b></div>
       </div>
       <div id="driving" class="driving"><strong id="speed">0</strong><span>КМ/Ч</span></div>
-      <button id="city-map" class="map-button secondary" aria-label="Открыть карту">⌖ <span>КАРТА</span></button>
       <div id="fight-hint" class="fight-hint" hidden><kbd>F</kbd><b>✦</b> <span id="fight-caption">Удар</span></div>
-      <div id="toast" class="toast" aria-live="polite" hidden></div>
       <button id="interact" class="interact" hidden><kbd>E</kbd><span></span></button>
       <div id="touch" class="touch" hidden>
         <div id="stick" class="stick" aria-label="Стик движения"><i></i></div>
-        <div id="walk-controls"><button data-input="roll" aria-label="Перекат">↻</button><button data-input="hit" aria-label="Удар">✦</button></div>
-        <div id="car-controls"><button data-input="brake" aria-label="Тормоз">▼</button><button data-input="gas" aria-label="Газ">▲</button></div>
+        <div id="walk-controls"><button data-input="roll" aria-label="Перекат">↻<span>Перекат</span></button><button data-input="hit" aria-label="Удар">✦<span>Удар</span></button></div>
+        <div id="car-controls"><button data-input="brake" aria-label="Тормоз">▼<span>Тормоз</span></button><button data-input="gas" aria-label="Газ">▲<span>Газ</span></button></div>
       </div>
     </section>
 
