@@ -109,6 +109,7 @@ const rendererHooks = [
   ["function wd(e,t,n,r){", "function wd(e,t,n,r,sharedAvatar=false){"],
   ["g=n?void 0:h(Ti(i))", "g=n||sharedAvatar?void 0:h(Ti(i))"],
   ["this.makePoolHero=()=>wd(n.scene,n.animations,void 0,d)", "this.buildSharedAvatar=()=>wd(n.scene,n.animations,void 0,d,!0),this.makePoolHero=()=>wd(n.scene,n.animations,void 0,d)"],
+  ["phone:!0,face:e%10", "phone:!0,face:(Number(String(e).split(`-`).at(-1))||0)%10"],
   ["t.onBeforeCompile=e=>{e.vertexShader=`attribute vec3 panel; varying vec3 coat;",
     "t.onBeforeCompile=e=>{e.uniforms.cityJacket=t.userData.cityJacket??={value:t.color.clone()};e.uniforms.cityJacketMix=t.userData.cityJacketMix??={value:0};e.vertexShader=`attribute vec3 panel; varying vec3 coat;"],
   ["e.fragmentShader=`varying vec3 coat;", "e.fragmentShader=`varying vec3 coat;\nuniform vec3 cityJacket;uniform float cityJacketMix;"],
