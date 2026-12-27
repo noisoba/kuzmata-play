@@ -1,0 +1,380 @@
+const params = new URLSearchParams(location.search);
+const vehicleNames = { tesla: "Tesla", moped: "мопед" };
+const zeroInput = { throttle: 0, steer: 0, brake: false, moveX: 0, moveZ: 0, yaw: 0 };
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const angleDelta = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const separation = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const moped = {
+  kind: "moped",
+  color: 0xd42834,
+  dimensions: { w: 0.39, d: 1.05, h: 1.25, axle: 0.72, wheel: 0.29 },
+};
+
+export function createSharedCity() {
+  const modeLink = document.querySelector("#shared-city-mode");
+  if (params.get("multiplayer") !== "1") return null;
+  modeLink.href = "./";
+  modeLink.textContent = "Одиночная игра";
+  document.body.dataset.sharedCity = "true";
+
+  return new SharedCity();
+}
+
+class SharedCity {
+  room = null;
+  snapshot = null;
+  connecting = false;
+  effects = [];
+  players = new Map();
+  vehicles = new Map();
+  input = zeroInput;
+  sendAt = 0;
+  lastPacket = 0;
+  cameraIdle = 0;
+  lag = params.has("debug") ? clamp(Number(params.get("lag")) || 0, 0, 500) : 0;
+
+  constructor() {
+    this.status = document.querySelector("#shared-city-status");
+    this.retry = document.querySelector("#shared-city-retry");
+    this.retry.onclick = () => this.connect();
+    addEventListener("blur", () => this.stop());
+    this.setStatus("Общий Тбилиси");
+    const city = this;
+    window.kuzmataMultiplayer = Object.freeze({
+      get sessionId() {
+        return city.room?.sessionId;
+      },
+      snapshot: () => structuredClone(city.snapshot),
+      effects: () => structuredClone(city.effects),
+      rendered: () => ({
+        cameraYaw: city.sim?.footCameraYaw,
+        players: Object.fromEntries([...city.players].map(([id, value]) => [id, { ...value }])),
+        vehicles: Object.fromEntries([...city.vehicles].map(([id, value]) => [id, { ...value }])),
+      }),
+    });
+  }
+
+  attach(sim, { groundAt, groundPose, clearActions }) {
+    this.sim = sim;
+    this.groundAt = groundAt;
+    this.groundPose = groundPose;
+    this.clearActions = clearActions;
+    sim.sharedCity = this;
+    sim.mode = "foot";
+    sim.monsters = [];
+    sim.defeated = [];
+    sim.portalEncounters.clear();
+    sim.dormantGuards.clear();
+    sim.traffic.drivers = [];
+    Object.defineProperty(sim, "action", { get: () => this.action() });
+    sim.vehicles.push({ civilian: { ...moped, id: "moped-1" }, state: this.vehiclePose(sim.hero, moped) });
+  }
+
+  setStatus(text, canRetry = false) {
+    this.status.textContent = text;
+    this.status.hidden = false;
+    this.retry.hidden = !canRetry;
+  }
+
+  async connect() {
+    if (this.connecting || this.room) return;
+    this.snapshot = null;
+    this.initialPose = false;
+    this.players.clear();
+    this.vehicles.clear();
+    this.effects.length = 0;
+    this.connecting = true;
+    this.setStatus("Подключаемся к Тбилиси…");
+    try {
+      const endpoint = new URL(params.get("server") || location.origin, location.href);
+      if (endpoint.protocol === "ws:") endpoint.protocol = "http:";
+      if (endpoint.protocol === "wss:") endpoint.protocol = "https:";
+      const response = await fetch(new URL("city", endpoint.href.replace(/\/?$/, "/")), {
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) throw new Error("Сервер города недоступен");
+      const { roomId } = await response.json();
+      await import("./shared-city-sdk.js");
+      const client = new globalThis.Colyseus.Client(endpoint.href);
+      const room = await client.joinById(roomId);
+      this.room = room;
+      this.lastPacket = performance.now();
+      room.onMessage("state", (state) => this.receive(room, state, false));
+      room.onMessage("patch", (patch) => this.receive(room, patch, true));
+      room.onMessage("effect", (effect) => this.receiveEffect(room, effect));
+      room.onLeave(() => {
+        if (this.room === room) this.disconnect("Связь с городом прервана");
+      });
+      room.onError(() => {
+        if (this.room === room) this.setStatus("Ошибка связи с городом");
+      });
+      this.setStatus("Синхронизируем город…");
+      this.send("ready");
+    } catch (error) {
+      this.setStatus("Не удалось подключиться к Тбилиси", true);
+      console.warn("KuzmaTA: сбой подключения", error);
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  disconnect(text) {
+    this.room = null;
+    this.snapshot = null;
+    this.input = zeroInput;
+    this.clearActions?.();
+    this.setStatus(text, true);
+  }
+
+  defer(callback) {
+    if (this.lag) setTimeout(callback, this.lag);
+    else callback();
+  }
+
+  receive(room, state, partial) {
+    this.defer(() => {
+      if (this.room !== room) return;
+      const previous = this.snapshot;
+      if (previous && state.tick < previous.tick) return;
+      if (partial) {
+        if (!previous || state.tick === previous.tick) return;
+        const players = { ...previous.players, ...state.players };
+        for (const id of state.removedPlayers ?? []) delete players[id];
+        this.snapshot = {
+          roomId: state.roomId,
+          tick: state.tick,
+          players,
+          vehicles: { ...previous.vehicles, ...state.vehicles },
+        };
+      } else {
+        this.snapshot = state;
+      }
+      this.lastPacket = performance.now();
+      this.updateStatus();
+    });
+  }
+
+  receiveEffect(room, effect) {
+    this.defer(() => {
+      if (this.room !== room) return;
+      this.effects.push({ ...effect, tick: this.snapshot?.tick });
+      if (this.effects.length > 50) this.effects.shift();
+      if (effect.kind !== "collision") return;
+      for (const id of effect.vehicles ?? []) {
+        const pose = this.vehicles.get(id);
+        if (pose) pose.correct = true;
+      }
+      if (separation(this.sim.player, effect) < 38) {
+        this.sim.lastImpact = { x: effect.x, z: effect.z, time: this.sim.time };
+        this.sim.emit({ kind: "crash" });
+      }
+    });
+  }
+
+  updateStatus() {
+    const local = this.local;
+    if (!local) return;
+    const seat = local.seat === "passenger" ? "пассажир" : local.vehicleId ? "водитель" : "пешком";
+    this.setStatus(`Тбилиси · ${Object.keys(this.snapshot.players).length} · ${seat}`);
+  }
+
+  get local() {
+    return this.snapshot?.players[this.room?.sessionId];
+  }
+
+  action() {
+    const player = this.local;
+    if (!player) return null;
+    if (player.vehicleId) {
+      const current = this.snapshot.vehicles[player.vehicleId];
+      return current && Math.abs(current.speed) <= 1.8
+        ? { type: "exit", label: "Выйти из транспорта" }
+        : null;
+    }
+    const candidate = Object.entries(this.snapshot.vehicles)
+      .filter(([, vehicle]) => vehicleNames[vehicle.kind] && Math.abs(vehicle.speed) < 1.8)
+      .map(([vehicleId, vehicle]) => ({ vehicleId, vehicle, distance: separation(player, vehicle) }))
+      .filter(({ vehicle, distance }) => distance <= 3.35)
+      .filter(({ vehicle }) => !vehicle.driver || (vehicle.kind === "tesla" && !vehicle.passenger))
+      .sort((a, b) => a.distance - b.distance)[0];
+    if (!candidate) return null;
+    const { vehicleId, vehicle } = candidate;
+    const name = vehicleNames[vehicle.kind];
+    return vehicle.driver
+      ? { type: "ride", vehicleId, label: `Пассажир · ${name}` }
+      : { type: "drive", vehicleId, label: `За руль · ${name}` };
+  }
+
+  interact(preferPassenger) {
+    const action = this.action();
+    if (!action) return;
+    const { vehicleId } = action;
+    const type = preferPassenger && this.snapshot.vehicles[vehicleId]?.kind === "tesla" ? "ride" : action.type;
+    this.send("action", { type, vehicleId });
+  }
+
+  send(type, message) {
+    const room = this.room;
+    if (!room) return;
+    this.defer(() => {
+      if (this.room === room) room.send(type, message);
+    });
+  }
+
+  stop() {
+    this.input = zeroInput;
+    this.send("input", zeroInput);
+  }
+
+  frame(dt, canPlay, readInput) {
+    if (this.room && performance.now() - this.lastPacket > 8000) {
+      const room = this.room;
+      this.disconnect("Город перестал отвечать");
+      void room.leave();
+    }
+    if (!this.local) return;
+    const now = performance.now();
+    const local = this.local;
+    const input = canPlay ? readInput() : zeroInput;
+    const driving = Boolean(local.vehicleId && local.seat !== "passenger");
+    this.input = {
+      throttle: driving ? input.throttle : 0,
+      steer: driving ? input.steer : 0,
+      brake: false,
+      moveX: local.vehicleId ? 0 : input.moveX,
+      moveZ: local.vehicleId ? 0 : input.moveZ,
+      yaw: this.sim.footCameraYaw,
+    };
+    if (now >= this.sendAt) {
+      this.sendAt = now + 1000 / 30;
+      this.send("input", this.input);
+    }
+    this.applySnapshot(dt, now);
+  }
+
+  updatePoses(store, records, dt, now, localVehicle) {
+    for (const id of store.keys()) if (!records[id]) store.delete(id);
+    for (const [id, record] of Object.entries(records)) {
+      const previous = store.get(id);
+      const advance = id === localVehicle && !previous?.correct
+        ? clamp((now - this.lastPacket) / 1000 + (this.lag ? 0.065 : 0.025), 0, 0.14)
+        : 0;
+      const speed = record.speed || 0;
+      const wheel = id === localVehicle ? -this.input.steer * 0.38 : (record.wheel ?? 0);
+      const yaw = record.yaw + clamp(speed * wheel * advance * 0.3, -0.12, 0.12);
+      const targetX = record.x - Math.sin(yaw) * speed * advance;
+      const targetZ = record.z - Math.cos(yaw) * speed * advance;
+      const snap = !previous || previous.correct || separation(previous, record) > 4;
+      const weight = snap ? 1 : 1 - Math.exp(-dt * (id === localVehicle ? 22 : 14));
+      store.set(id, {
+        ...record,
+        x: previous ? previous.x + (targetX - previous.x) * weight : targetX,
+        z: previous ? previous.z + (targetZ - previous.z) * weight : targetZ,
+        yaw: previous ? previous.yaw + angleDelta(previous.yaw, yaw) * weight : yaw,
+        wheel,
+        spin: ((previous?.spin ?? 0) - speed * dt / 0.34) % (2 * Math.PI),
+      });
+    }
+  }
+
+  vehiclePose(pose, profile) {
+    const { pitch, roll, y } = this.groundPose(pose);
+    const yawSin = Math.sin(pose.yaw / 2);
+    const yawCos = Math.cos(pose.yaw / 2);
+    const pitchSin = Math.sin(pitch / 2);
+    const pitchCos = Math.cos(pitch / 2);
+    const rollSin = Math.sin(roll / 2);
+    const rollCos = Math.cos(roll / 2);
+    const moped = profile?.kind === "moped";
+    const spin = pose.spin ?? 0;
+    const spring = moped ? 0.355 : 0.28;
+    return {
+      ...pose,
+      q: {
+        x: yawCos * pitchSin * rollCos + yawSin * pitchCos * rollSin,
+        y: yawSin * pitchCos * rollCos - yawCos * pitchSin * rollSin,
+        z: yawCos * pitchCos * rollSin - yawSin * pitchSin * rollCos,
+        w: yawCos * pitchCos * rollCos + yawSin * pitchSin * rollSin,
+      },
+      y: y + 0.7,
+      heading: pose.yaw,
+      speed: pose.speed ?? 0,
+      wheel: pose.wheel ?? 0,
+      spin: [spin, spin, spin, spin],
+      springs: [spring, spring, spring, spring],
+      brakeLights: pose.brake ?? (Math.abs(pose.speed) > 0.3 && this.input.throttle * pose.speed < 0),
+      reverseLights: (pose.speed ?? 0) < -0.15,
+      drift: 0,
+      slip: 0,
+    };
+  }
+
+  applySnapshot(dt, now) {
+    const sim = this.sim;
+    const local = this.local;
+    const nextSeat = local.seat || "";
+    const mode = local.vehicleId ? "car" : "foot";
+    if (sim.mode !== mode || sim.sharedCitySeat !== nextSeat) {
+      if (mode === "foot") {
+        sim.footCameraYaw = local.yaw;
+        this.cameraIdle = 0;
+      }
+      this.clearActions();
+    }
+    sim.mode = mode;
+    sim.sharedCitySeat = nextSeat;
+    sim.driveThrottle = this.input.throttle;
+    sim.time += dt;
+    sim.wanted = Math.min(2, Math.max(0, local.wanted || 0));
+
+    this.updatePoses(this.players, this.snapshot.players, dt, now, null);
+    this.updatePoses(this.vehicles, this.snapshot.vehicles, dt, now, nextSeat !== "passenger" && local.vehicleId);
+
+    const player = this.players.get(this.room.sessionId);
+    if (!this.initialPose) {
+      sim.footCameraYaw = local.yaw;
+      this.initialPose = true;
+    }
+    Object.assign(sim.hero, player);
+    sim.steppedHero = null;
+    if (!local.vehicleId) {
+      const walking = Math.hypot(this.input.moveX, this.input.moveZ) > 0.07;
+      this.cameraIdle = walking ? 0 : this.cameraIdle + dt;
+      if (this.cameraIdle > 0.6) {
+        sim.footCameraYaw += angleDelta(sim.footCameraYaw, player.yaw) * (1 - Math.exp(-dt * 5.5));
+      }
+    }
+
+    const traffic = [];
+    const patrols = [];
+    for (const [id, pose] of this.vehicles) {
+      const index = pose.kind === "tesla" ? 0 : pose.kind === "moped" ? 1 : -1;
+      if (index >= 0) {
+        const vehicle = sim.vehicles[index];
+        vehicle.state = this.vehiclePose(pose, vehicle.civilian);
+        vehicle.previousPose = vehicle.state;
+        if (id === local.vehicleId) sim.selectedVehicle = index;
+      } else if (pose.kind === "police") {
+        patrols.push({ ...pose, active: true, unmounted: false, retiring: !pose.target });
+      } else if (pose.kind === "traffic") {
+        const model = pose.model === "bus" || pose.model === "tesla" ? pose.model : "prius";
+        traffic.push({
+          ...pose, ...this.groundPose(pose), id: Number(id.split("-").at(-1)), kind: model,
+          color: pose.color ?? 0x757c87,
+          busNumber: pose.busNumber ?? "301",
+          steer: pose.wheel,
+          braking: pose.brake ?? false,
+        });
+      }
+    }
+    sim.traffic.drivers = traffic;
+    for (let index = 0; index < sim.patrols.length; index++) {
+      Object.assign(sim.patrols[index], patrols[index] ?? { active: false });
+    }
+  }
+
+  remotePlayers() {
+    if (!this.room) return [];
+    return [...this.players].filter(([id]) => id !== this.room.sessionId);
+  }
+}

@@ -1,0 +1,75 @@
+const paint = [0x9b5430, 0x397398, 0x6a4589, 0x488759];
+
+export function updateSharedCityActors(view, city, dt, buildAvatar) {
+  const actors = view.sharedCityActors ??= new Map();
+  const players = new Map(city.remotePlayers());
+  for (const [id, avatar] of actors) {
+    if (!players.has(id)) {
+      avatar.player.removeFromParent();
+      actors.delete(id);
+    }
+  }
+  for (const [id, pose] of players) {
+    let avatar = actors.get(id);
+    if (pose.vehicleId && !avatar) continue;
+    if (!avatar) {
+      const color = paint[Array.from(id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % paint.length];
+      avatar = buildAvatar(color);
+      avatar.player.name = `kuzma-${id}`;
+      view.scene.add(avatar.player);
+      actors.set(id, avatar);
+    }
+    avatar.player.visible = !pose.vehicleId;
+    if (!avatar.player.visible) continue;
+    view.place(avatar.player, pose);
+    avatar.player.position.y = city.groundAt(pose.x, pose.z);
+    avatar.update(dt, 0, 1, 0, 0);
+  }
+}
+
+export function buildMoped(vehicle, { Group, Mesh, Material, Box, Cylinder }) {
+  const root = new Group();
+  root.name = `moped-${vehicle.id}`;
+  const paint = new Material({ color: vehicle.color, metalness: 0.28, roughness: 0.34 });
+  const rubber = new Material({ color: 0x161820, roughness: 0.86 });
+  const alloy = new Material({ color: 0x808990, metalness: 0.68, roughness: 0.36 });
+  const headlight = new Material({ color: 0xfff0cc, emissive: 0xffedb5, emissiveIntensity: 1.8 });
+  const tail = new Material({ color: 0xbc1a36, emissive: 0xca172e, emissiveIntensity: 0.8 });
+  const brake = new Material({ color: 0xff204b, emissive: 0xff2041, emissiveIntensity: 2.8 });
+
+  function box(material, width, height, depth, x, y, z, tilt = 0) {
+    const mesh = new Mesh(new Box(width, height, depth), material);
+    mesh.position.set(x, y, z);
+    mesh.rotation.x = tilt;
+    mesh.castShadow = true;
+    root.add(mesh);
+    return mesh;
+  }
+
+  box(paint, 0.45, 0.18, 0.86, 0, 0.44, 0.05, 0.08);
+  box(paint, 0.40, 0.34, 0.58, 0, 0.61, 0.47, 0.08);
+  box(paint, 0.34, 0.51, 0.21, 0, 0.75, -0.5, 0.3);
+  box(rubber, 0.38, 0.12, 0.55, 0, 0.85, 0.42, 0.11);
+  box(alloy, 0.075, 0.62, 0.08, 0, 0.56, -0.62, 0.3);
+  box(alloy, 0.66, 0.052, 0.055, 0, 1.10, -0.54);
+  box(rubber, 0.15, 0.075, 0.081, -0.29, 1.10, -0.54);
+  box(rubber, 0.15, 0.075, 0.081, 0.29, 1.10, -0.54);
+  box(headlight, 0.24, 0.105, 0.08, 0, 1.03, -0.65);
+  const taillight = box(tail, 0.195, 0.08, 0.052, 0, 0.685, 0.77);
+
+  const wheels = [-0.71, 0.69].map((z) => {
+    const pivot = new Group();
+    const axle = new Group();
+    for (const [radius, width, material] of [[0.29, 0.12, rubber], [0.19, 0.132, alloy], [0.065, 0.16, rubber]]) {
+      const wheel = new Mesh(new Cylinder(radius, radius, width, 16), material);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.castShadow = true;
+      axle.add(wheel);
+    }
+    pivot.position.set(0, 0.29, z);
+    pivot.add(axle);
+    root.add(pivot);
+    return pivot;
+  });
+  return { root, wheels, brakes: [taillight], brakeLights: [tail, brake], rearWheel: 1 };
+}

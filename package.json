@@ -1,0 +1,11 @@
+{
+  "name": "kuzmata-play",
+  "version": "0.5.0",
+  "private": true,
+  "scripts": {
+    "build": "node multiplayer/build.mjs"
+  },
+  "dependencies": {
+    "@colyseus/sdk": "0.17.39"
+  }
+}
