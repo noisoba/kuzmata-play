@@ -39,6 +39,40 @@
   }
 }
 
+#shared-city-player-name {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 0.35rem;
+  color: #e9f3f5;
+  font-weight: 700;
+}
+
+#shared-city-player-name[hidden] {
+  display: none;
+}
+
+#shared-city-player-name input {
+  min-width: 0;
+  width: min(10.5rem, 48vw);
+  min-height: 2rem;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid #d5faff40;
+  border-radius: 0.35rem;
+  background: #101923ed;
+  color: inherit;
+  font: inherit;
+}
+
+#shared-city-player-name input:focus-visible {
+  outline: 2px solid var(--lime, #d3f777);
+  outline-offset: 1px;
+}
+
 #shared-city-outfit {
   pointer-events: auto;
   position: relative;

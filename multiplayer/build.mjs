@@ -68,7 +68,7 @@ const rendererHooks = [
   ["i.color.setHex(0xc78a04),i.side=0;", "i.color.setHex(0xc78a04),i.side=0,n.name=`kuzma-cap-cloth`,r.name=`kuzma-cap-stitch`,i.name=`kuzma-cap-underside`;"],
   ["this.human=fg(t.scene,t.animations,void 0,o)", "this.buildSharedAvatar=()=>fg(tp(this.sharedCityRig),t.animations,void 0,o,!0),this.sharedCityRig=tp(t.scene),this.human=fg(t.scene,t.animations,void 0,o)"],
   ["this.skyDome.position.copy(this.camera.position),this.renderer.render(this.scene,this.camera)",
-    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(i?this.stageHero:this.hero,e.sharedCity.outfit),!i&&(this.marker.visible=!1,updateSharedCityActors(this,e.sharedCity,t))),this.renderer.render(this.scene,this.camera)"],
+    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(i?this.stageHero:this.hero,e.sharedCity.outfit),!i&&(this.marker.visible=!1,updateSharedCityActors(this,e.sharedCity,t,{Sprite:Ki,SpriteMaterial:Mi,makeTexture:dm}))),this.renderer.render(this.scene,this.camera)"],
   ["let c=s?n:r;", "let c=s?(e.sharedCitySeat===`passenger`?ne(n,.55,.18):n):r;"],
   ["r<2,n,o.importedWheels?t:t.children[0]", "r<(o.rearWheel??2),n,o.importedWheels?t:t.children[0]"],
 ];
@@ -77,7 +77,12 @@ let html = await readFile(resolve(project, "index.html"), "utf8");
 html = replaceOnce(html, "</head>", '  <link rel="stylesheet" href="./assets/shared-city.css">\n</head>');
 html = replaceOnce(html, "</div>\n      </div>\n      <div class=\"hero-location\">",
   '<a id="shared-city-mode" class="secondary" href="?multiplayer=1">Общий город</a></div>\n      </div>\n      <div class="hero-location">');
-html = replaceOnce(html, '<div class="intro-buttons">', `<fieldset id="shared-city-outfit" hidden>
+html = replaceOnce(html, '<div class="intro-buttons">', `<label id="shared-city-player-name" hidden>
+          <span>Имя игрока</span>
+          <input type="text" name="playerName" placeholder="Кузьма" autocomplete="off" autocapitalize="off" spellcheck="false"
+            title="До 24 символов. Буквы, цифры, дефис и подчёркивание.">
+        </label>
+        <fieldset id="shared-city-outfit" hidden>
           <legend>Одежда Кузьмы</legend>
           <button type="button" data-outfit="capColor" aria-expanded="false" aria-controls="outfit-palette">Кепка <span aria-hidden="true"></span></button>
           <button type="button" data-outfit="jacketColor" aria-expanded="false" aria-controls="outfit-palette">Куртка <span aria-hidden="true"></span></button>

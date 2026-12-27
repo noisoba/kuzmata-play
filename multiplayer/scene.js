@@ -1,6 +1,7 @@
 import { readOutfit, standardOutfit } from "./shared-city-outfit.js";
 
 const fittedLooks = new WeakMap();
+const nameplates = new WeakMap();
 const capShades = {
   "kuzma-cap-cloth": [0xefba04, 0xba8000, 1],
   "kuzma-cap-stitch": [0xbd7907, 9193728, 0.62],
@@ -56,11 +57,51 @@ export function applyKuzmaOutfit(actor, appearance) {
   }
 }
 
-export function updateSharedCityActors(view, city, dt) {
+function removePlayerName(actor) {
+  const plate = nameplates.get(actor);
+  if (!plate) return;
+  plate.sprite.removeFromParent();
+  plate.sprite.material.map.dispose();
+  plate.sprite.material.dispose();
+  nameplates.delete(actor);
+}
+
+function showPlayerName(actor, playerName, { Sprite, SpriteMaterial, makeTexture }) {
+  const name = playerName || "Кузьма";
+  if (nameplates.get(actor)?.name === name) return;
+  removePlayerName(actor);
+
+  const width = 512;
+  const height = 72;
+  const map = makeTexture(width, height, context => {
+    context.font = "700 36px system-ui, sans-serif";
+    const textWidth = Math.min(context.measureText(name).width, width - 32);
+    const x = (width - textWidth) / 2 - 12;
+    context.fillStyle = "#101923eb";
+    context.fillRect(x, 6, textWidth + 24, height - 12);
+    context.strokeStyle = "#d5faff50";
+    context.strokeRect(x, 6, textWidth + 24, height - 12);
+    context.fillStyle = "#f3fbef";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(name, width / 2, height / 2, width - 32);
+  });
+  const sprite = new Sprite(new SpriteMaterial({ map, depthWrite: false, toneMapped: false }));
+  sprite.name = "shared-city-player-name";
+  sprite.position.set(0, 2.05, 0);
+  sprite.scale.set(0.33 * width / height, 0.33, 1);
+  actor.add(sprite);
+  nameplates.set(actor, { name, sprite });
+}
+
+export function updateSharedCityActors(view, city, dt, nameRendering) {
   const actors = view.sharedCityActors ??= new Map();
   const players = new Map(city.remotePlayers());
+  if (city.local) showPlayerName(view.hero, city.local.playerName || city.playerName, nameRendering);
+  else removePlayerName(view.hero);
   for (const [id, avatar] of actors) {
     if (!players.has(id)) {
+      removePlayerName(avatar.player);
       avatar.player.removeFromParent();
       actors.delete(id);
     }
@@ -78,6 +119,7 @@ export function updateSharedCityActors(view, city, dt) {
     avatar.player.visible = !pose.vehicleId;
     if (!avatar.player.visible) continue;
     applyKuzmaOutfit(avatar.player, readOutfit(pose));
+    showPlayerName(avatar.player, pose.playerName, nameRendering);
     view.place(avatar.player, pose);
     avatar.player.position.y = city.groundAt(pose.x, pose.z);
     avatar.update(dt, 0, 1, 0, 0);

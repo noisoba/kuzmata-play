@@ -1,6 +1,13 @@
 import { outfitPalette, readOutfit } from "./shared-city-outfit.js";
 
 const outfitKey = "kuzmata.sharedCity.outfit";
+const nameKey = "kuzmata.sharedCity.playerName";
+
+function cleanName(value) {
+  const allowed = value.normalize("NFC").replace(/\p{Default_Ignorable_Code_Point}|[^\p{L}\p{Nd}_-]/gu, "");
+  return Array.from(allowed).slice(0, 24).join("");
+}
+
 function savedOutfit() {
   try {
     return readOutfit(JSON.parse(localStorage.getItem(outfitKey)));
@@ -46,6 +53,7 @@ class SharedCity {
 
   constructor() {
     this.outfit = savedOutfit();
+    this.setupPlayerName();
     this.setupWardrobe();
     this.status = document.querySelector("#shared-city-status");
     this.retry = document.querySelector("#shared-city-retry");
@@ -66,6 +74,39 @@ class SharedCity {
         vehicles: Object.fromEntries([...city.vehicles].map(([id, value]) => [id, { ...value }])),
       }),
     });
+  }
+
+  setupPlayerName() {
+    const field = document.getElementById("shared-city-player-name");
+    const input = field.querySelector("input");
+    try {
+      input.value = cleanName(localStorage.getItem(nameKey) ?? "");
+    } catch {
+      // The name can still be entered when storage is disabled.
+    }
+
+    const update = () => {
+      const clean = cleanName(input.value);
+      if (clean !== input.value) {
+        const caret = cleanName(input.value.slice(0, input.selectionStart)).length;
+        input.value = clean;
+        input.setSelectionRange(caret, caret);
+      }
+      this.playerName = clean;
+      try {
+        localStorage.setItem(nameKey, clean);
+      } catch {
+        // The current selection still applies.
+      }
+    };
+    input.addEventListener("input", event => { if (!event.isComposing) update(); });
+    input.addEventListener("compositionend", update);
+    input.addEventListener("change", () => {
+      update();
+      this.send("player-name", this.playerName);
+    });
+    this.playerName = input.value;
+    field.hidden = false;
   }
 
   setupWardrobe() {
@@ -182,7 +223,7 @@ class SharedCity {
       if (typeof roomId !== "string" || !roomId) throw new Error("Сервер не сообщил ID города");
       await import("./shared-city-sdk.js");
       const client = new globalThis.Colyseus.Client(endpoint.href);
-      const room = await client.joinById(roomId, this.outfit);
+      const room = await client.joinById(roomId, { ...this.outfit, playerName: this.playerName });
       room.reconnection.enabled = false;
       this.room = room;
       this.lastPacket = performance.now();
@@ -500,6 +541,6 @@ export function sharedCityHelp(primaryButton, arrow) {
       <div><span>Карта / меню</span><kbd>Q</kbd> <kbd>Esc</kbd></div>
     </div>
     <p class="mobile-note">На телефоне используй стик и кнопку действия. Если за рулём Tesla уже кто-то сидит, кнопка «Пассажир» займёт свободное место рядом.</p>
-    <p class="mobile-note">Встретьтесь у белой Tesla. Синий маркер на радаре показывает Tesla, янтарный — мопед. Сядь за руль мопеда, чтобы началась погоня. Цвет кепки и куртки можно выбрать на главном экране.</p>
+    <p class="mobile-note">Встретьтесь у белой Tesla. Синий маркер на радаре показывает Tesla, янтарный — мопед. Сядь за руль мопеда, чтобы началась погоня. Имя игрока и цвета одежды можно выбрать на главном экране.</p>
     ${primaryButton}Понятно ${arrow}</button><div class="panel-links"><button id="show-touch" class="secondary">Показать экранные кнопки</button></div>`;
 }
