@@ -8,7 +8,26 @@ Use `npm start -- --no-install` when dependencies are already installed. Standal
 
 For local checks, see [regression.md](regression.md) for setup, smoke tests and manual scenarios. [AGENTS.md](AGENTS.md) maps game mechanics to the client and server code.
 
-To build the static client separately, run `npm ci` and then `npm run build`. The command writes `dist/`. The multiplayer page is `/?multiplayer=1`. Its default backend is the page origin. For a separate backend origin, add `&server=http%3A%2F%2F127.0.0.1%3A2567`.
+To build the static client separately, run `npm ci` and then `npm run build`. The command writes `dist/`. The multiplayer page is `/?multiplayer=1`. The client uses the `server` query parameter if present, then the build-time `KUZMATA_PUBLIC_SERVER` value, then the page origin.
+
+## Deployment
+
+GitHub Pages serves the root of `main`. The [public home page](https://noisoba.github.io/kuzmata-play/) links to the prebuilt client in `play/`, which connects to the [game server](https://kuzmata.mistapp.io/city) on the VM.
+
+Build the Pages release locally from the repository root with Node.js 24+.
+
+```sh
+npm ci
+KUZMATA_PUBLIC_SERVER=https://kuzmata.mistapp.io npm run build -- play
+```
+
+Commit the updated `play/` alongside the frontend changes and merge into `main`. The existing **pages build and deployment** run publishes the files. After it succeeds, open the public home page and start a solo game. Then open **Общий город** in two separate browser contexts. Both players should enter the same city and see each other without a `server` query parameter.
+
+Deploy backend changes with `./server/scripts/deploy-backend.sh`. Before publishing the frontend, compare the protocol and map versions it expects with the response from `/city`. If either version changes, coordinate the two releases because the client rejects an incompatible server. [Backend deployment](server/README.md#деплой-бэкенда)
+
+To preview the Pages layout locally, serve the repository root over HTTP and open its home page.
+
+## Playing
 
 - Choose a name and Kuzma’s hat and jacket colors on the shared-city start screen. The game remembers them in this browser and sends them to the room.
 - Walk and drive with WASD, arrows, or the touch stick. While driving, hold **S**, down, or the touch brake to slow down and then reverse.

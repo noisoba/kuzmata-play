@@ -1,4 +1,5 @@
 import { outfitPalette, readOutfit } from "./shared-city-outfit.js";
+import { defaultServer } from "./shared-city-config.js";
 
 const outfitKey = "kuzmata.sharedCity.outfit";
 const nameKey = "kuzmata.sharedCity.playerName";
@@ -221,7 +222,7 @@ class SharedCity {
     this.connecting = true;
     this.setStatus("Подключаемся к Тбилиси…");
     try {
-      const endpoint = new URL(params.get("server") || location.origin, location.href);
+      const endpoint = new URL(params.get("server") || defaultServer || location.origin, location.href);
       if (endpoint.protocol === "ws:") endpoint.protocol = "http:";
       if (endpoint.protocol === "wss:") endpoint.protocol = "https:";
       const response = await fetch(new URL("city", endpoint.href.replace(/\/?$/, "/")), {

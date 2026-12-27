@@ -107,8 +107,7 @@ const rendererHooks = [
 
 let html = await readFile(resolve(project, "index.html"), "utf8");
 html = replaceOnce(html, "</head>", '  <link rel="stylesheet" href="./assets/shared-city.css">\n</head>');
-html = replaceOnce(html, '<button id="graphics" class="secondary" type="button" aria-haspopup="dialog" disabled>Графика</button>',
-  '<button id="graphics" class="secondary" type="button" aria-haspopup="dialog" disabled>Графика</button>\n          <a id="shared-city-mode" class="secondary" href="?multiplayer=1">Общий город</a>');
+html = replaceOnce(html, 'href="./play/?multiplayer=1"', 'href="?multiplayer=1"');
 html = replaceOnce(html, '<div class="intro-buttons">', `<label id="shared-city-player-name" hidden>
           <span>Имя игрока</span>
           <input type="text" name="playerName" placeholder="Кузьма" autocomplete="off" autocapitalize="off" spellcheck="false"
@@ -152,6 +151,8 @@ await Promise.all([
   writeFile(resolve(destination, simulation), patchedSimulation),
   copyFile(resolve(project, "multiplayer/camera.js"), resolve(destination, "assets/shared-city-camera.js")),
   copyFile(resolve(project, "multiplayer/client.js"), resolve(destination, "assets/shared-city-client.js")),
+  writeFile(resolve(destination, "assets/shared-city-config.js"),
+    `export const defaultServer = ${JSON.stringify(process.env.KUZMATA_PUBLIC_SERVER ?? "")};\n`),
   copyFile(resolve(project, "multiplayer/outfit.js"), resolve(destination, "assets/shared-city-outfit.js")),
   copyFile(resolve(project, "multiplayer/scene.js"), resolve(destination, "assets/shared-city-scene.js")),
   copyFile(resolve(project, "multiplayer/styles.css"), resolve(destination, "assets/shared-city.css")),
