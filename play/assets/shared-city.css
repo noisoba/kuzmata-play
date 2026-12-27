@@ -198,3 +198,107 @@
   background: #101923ed;
   font-size: 0.82rem;
 }
+
+#shared-city-compass {
+  top: max(82px, calc(env(safe-area-inset-top) + 59px));
+  left: 50%;
+  width: clamp(84px, 10vw, 114px);
+  aspect-ratio: 1;
+  translate: -50% 0;
+  pointer-events: none;
+  border: 1px solid #e0dafa68;
+  border-radius: 50%;
+  background: radial-gradient(circle, #21182bf0 46%, #32253de8 48%, #21182bf0 50%);
+  box-shadow: 0 5px 22px #080a1380;
+  color: #e4e4ef;
+  font: 800 10px / 1 system-ui, sans-serif;
+}
+
+#shared-city-compass::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 11px;
+  height: 13px;
+  translate: -50% -50%;
+  background: #ff95c3;
+  clip-path: polygon(50% 0, 100% 100%, 50% 76%, 0 100%);
+}
+
+.compass-dial {
+  position: absolute;
+  inset: 0;
+  rotate: var(--compass-heading, 0rad);
+}
+
+.compass-cardinal,
+.compass-marker {
+  position: absolute;
+  translate: -50% -50%;
+  rotate: calc(-1 * var(--compass-heading, 0rad));
+}
+
+.compass-cardinal[data-direction="north"] { left: 50%; top: 9%; color: #ffb3d5; }
+.compass-cardinal[data-direction="east"] { left: 91%; top: 50%; }
+.compass-cardinal[data-direction="south"] { left: 50%; top: 91%; }
+.compass-cardinal[data-direction="west"] { left: 9%; top: 50%; }
+
+.compass-players {
+  position: absolute;
+  inset: 0;
+}
+
+.compass-marker {
+  display: grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 2px;
+  border: 1px solid #15151f;
+  border-radius: 999px;
+  background: #b9ed91;
+  color: #172719;
+  pointer-events: auto;
+}
+
+.compass-marker:empty {
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+}
+
+.compass-nearby {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: #21182bf0;
+  color: #b9ed91;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+html:lang(ru) .compass-nearby [lang="en"],
+html:lang(en) .compass-nearby [lang="ru"] {
+  display: none;
+}
+
+@media (max-width: 650px), (orientation: portrait) {
+  #shared-city-compass {
+    top: max(120px, calc(env(safe-area-inset-top) + 100px));
+    left: max(0.65rem, env(safe-area-inset-left));
+    translate: none;
+  }
+}
+
+@media (max-height: 535px) and (orientation: landscape) {
+  #shared-city-compass {
+    top: max(110px, calc(env(safe-area-inset-top) + 90px));
+    left: 50%;
+    width: 78px;
+    translate: -50% 0;
+  }
+}

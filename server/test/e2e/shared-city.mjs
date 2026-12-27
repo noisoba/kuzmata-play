@@ -206,6 +206,34 @@ async function capture(pages, stem) {
   })));
 }
 
+async function assertCompass(page, names, nearby) {
+  await until(`compass shows ${names.join(', ')}`, () => page.locator('#shared-city-compass').evaluate(
+    (compass, expected) => {
+      if (compass.hidden) return false;
+      const label = compass.querySelector('.compass-nearby:not([hidden])');
+      const players = [...compass.querySelectorAll('.compass-marker')].flatMap(marker => marker.title.split(', '));
+      const closePlayers = label?.title.split(', ') ?? [];
+      return JSON.stringify([...players, ...closePlayers].sort()) === JSON.stringify(expected.names) &&
+        (!expected.nearby || JSON.stringify(closePlayers.sort()) === JSON.stringify(expected.nearby)) &&
+        (!label || Number(label.querySelector('b').textContent) === closePlayers.length);
+    }, { names: [...names].sort(), nearby: nearby && [...nearby].sort() },
+  ));
+}
+
+async function checkCompassTurn(page) {
+  const position = () => page.locator('.compass-marker').evaluate(marker => {
+    const { x, y } = marker.getBoundingClientRect();
+    return { x, z: y };
+  });
+  const before = await position();
+  await page.evaluate(() => document.querySelector('#world canvas').dispatchEvent(new WheelEvent('wheel', {
+    deltaX: 120, bubbles: true, cancelable: true,
+  })));
+  await until('player marker turns with the camera', async () => near(before, await position()) > 4);
+  await humanPress(page, 'c');
+  await until('player marker recenters with the camera', async () => near(before, await position()) < 2);
+}
+
 async function solo(browser) {
   const { page, context } = await pageFor(browser);
   try {
@@ -213,6 +241,7 @@ async function solo(browser) {
     await load(page, new URL('/?lang=ru', origin).href);
     await start(page);
     assert.equal(await page.locator('#hud').evaluate(hud => hud.hidden), false);
+    assert.equal(await page.locator('#shared-city-compass').evaluate(compass => compass.hidden), true);
     // The opening drive already shows the HUD but ignores E until the city loads.
     await page.locator('body[data-city="ready"]').waitFor({ timeout: 120_000 });
     const prompt = (label, text) => until(label, () => page.locator('#interact').evaluate(
@@ -252,6 +281,10 @@ async function simultaneous(browser, delay = 75) {
   assert.equal(first.state.roomId, second.state.roomId);
   assert.equal(first.state.players[second.id].playerName, 'Игрок_2');
   assert.equal(second.state.players[first.id].playerName, 'Игрок_1');
+  await Promise.all([
+    assertCompass(a.page, ['Игрок_2'], ['Игрок_2']),
+    assertCompass(b.page, ['Игрок_1'], ['Игрок_1']),
+  ]);
   assert(Number.isFinite(first.state.cityTime) && Number.isFinite(second.state.cityTime));
   assert(Math.abs(first.state.cityTime - second.state.cityTime) < 0.6);
   assert.deepEqual(Object.keys(first.state.vehicles).sort(), Object.keys(second.state.vehicles).sort());
@@ -284,6 +317,12 @@ async function driveTesla(driver, passenger, driverId, passengerId) {
     const car = data.render.vehicles['tesla-1'];
     return car?.driver === driverId && car.passenger === passengerId;
   });
+  const driverName = at(ready, driverId).playerName;
+  const passengerName = at(ready, passengerId).playerName;
+  await Promise.all([
+    assertCompass(driver.page, [passengerName], [passengerName]),
+    assertCompass(passenger.page, [driverName], [driverName]),
+  ]);
   const start = ride(ready, 'tesla-1');
   try {
     await whileHeld(driver.page, ['w'], () => waitState(driver.page, 'Tesla accelerates with both seats occupied', data => {
@@ -305,12 +344,15 @@ async function driveTesla(driver, passenger, driverId, passengerId) {
     const car = ride(data, 'tesla-1');
     return car.driver === driverId && !car.passenger && !at(data, passengerId).vehicleId;
   })));
+  await assertCompass(passenger.page, [driverName], []);
+  await checkCompassTurn(passenger.page);
   evidence.push({ scenario: 'shared Tesla', tesla: 'tesla-1', driverId, passengerId, distance: near(ride(travelled, 'tesla-1'), start) });
 }
 
 async function chase(browser, driver, passenger, passengerId) {
   const late = await pageFor(browser);
   await load(late.page, multiplayer);
+  await late.page.locator('input[name="playerName"]').fill('Игрок_3');
   const initial = await state(passenger.page);
   const tesla = ride(initial, 'tesla-1');
   await walkTo(passenger.page, offset(tesla, 2, -3.9), 0.55);
@@ -329,6 +371,7 @@ async function chase(browser, driver, passenger, passengerId) {
   assert.equal(ride(third, 'moped-1').driver, passengerId);
   assert(ride(third, 'tesla-1').driver);
   assert.equal(Object.keys(third.state.players).length, 3);
+  await assertCompass(late.page, ['Игрок_1', 'Игрок_2']);
   evidence.push({
     scenario: 'pursuit and late join', patrolId, wanted: passengerId, latePlayer: third.id,
     vehicles: scene(third),
@@ -342,10 +385,13 @@ async function leaveAndRejoin(browser, driver, driverId, passenger) {
   await driver.page.keyboard.down('s');
   await sleep(350);
   await driver.context.close();
-  await waitState(passenger.page, 'disconnected driver removed and Tesla seat freed', data => {
+  const remaining = await waitState(passenger.page, 'disconnected driver removed and Tesla seat freed', data => {
     const tesla = ride(data, 'tesla-1');
     return !at(data, driverId) && !tesla.driver && tesla.throttle === 0 && Math.abs(tesla.speed) < 0.5;
   });
+  const otherNames = Object.entries(remaining.state.players)
+    .filter(([id]) => id !== remaining.id).map(([, player]) => player.playerName);
+  await assertCompass(passenger.page, otherNames);
   const rejoining = await pageFor(browser, 75);
   const back = await join(rejoining.page);
   assert.notEqual(back.id, driverId);

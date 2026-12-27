@@ -1,5 +1,6 @@
 import { outfitPalette, readOutfit } from "./shared-city-outfit.js";
 import { defaultServer } from "./shared-city-config.js";
+import { PlayerCompass } from "./shared-city-compass.js";
 
 const outfitKey = "kuzmata.sharedCity.outfit";
 const nameKey = "kuzmata.sharedCity.playerName";
@@ -64,6 +65,7 @@ class SharedCity {
     this.setupWardrobe();
     this.status = document.querySelector("#shared-city-status");
     this.retry = document.querySelector("#shared-city-retry");
+    this.compass = new PlayerCompass(document.querySelector("#shared-city-compass"));
     this.retry.onclick = () => this.connect();
     addEventListener("blur", () => this.stop());
     this.setStatus("Общий Тбилиси");
@@ -269,6 +271,7 @@ class SharedCity {
     this.sim.cameraOrbit = null;
     this.clearActions?.();
     this.hint.hidden = true;
+    this.compass.hide();
     this.setStatus(text, true);
   }
 
@@ -529,6 +532,14 @@ class SharedCity {
     }
   }
 
+  updateCompass(camera, look) {
+    const sessionId = this.room?.sessionId;
+    const player = this.players.get(sessionId);
+    if (!player) return;
+    const origin = this.vehicles.get(player.vehicleId) ?? player;
+    this.compass.update(camera, look, origin, this.players, sessionId, this.vehicles);
+  }
+
   drawMap(ctx, x, z) {
     for (const pose of this.vehicles.values()) {
       if (!vehicleNames[pose.kind]) continue;
@@ -590,6 +601,7 @@ export function sharedCityHelp() {
       <div><span>Карта / меню</span><kbd>Q</kbd> <kbd>Esc</kbd></div>
     </div>
     <p class="mobile-note">На телефоне используй стик и кнопку действия. Если за рулём Tesla уже кто-то сидит, кнопка «Пассажир» займёт свободное место рядом.</p>
+    <p class="mobile-note">Зелёные метки на компасе показывают других игроков. Верх компаса — направление камеры. Число на метке показывает, сколько игроков оказалось в одном направлении.</p>
     <p class="mobile-note">Встретьтесь у белой Tesla. Синий маркер на радаре показывает Tesla, янтарный — мопед. Сядь за руль мопеда, чтобы началась погоня. Имя игрока и цвета одежды можно выбрать на главном экране.</p>
     <button class="primary panel-primary" id="continue" type="button">Понятно <span aria-hidden="true">↗</span></button>
     <div class="panel-links"><button id="show-touch" class="secondary">Показать экранные кнопки</button></div>`;

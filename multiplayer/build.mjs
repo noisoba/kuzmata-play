@@ -87,6 +87,7 @@ const rendererHooks = [
   // Reuse the game's follow camera, including vehicle smoothing and scenery avoidance.
   ["let h=f?n.yaw:e.footCameraYaw,g=", "const orbit=!l&&e.cameraOrbit?.mode===e.mode?e.cameraOrbit:null;let h=f?n.yaw+(orbit?.yaw??0):e.footCameraYaw,g="],
   ["if(D.y-=(l?.18:.69)*g", "if(orbit?.pitch)D.y=Math.max(o(D)+.8,D.y+Math.tan(orbit.pitch)*this.cameraDistance);if(D.y-=(l?.18:.69)*g"],
+  ["this.camera.lookAt(this.look),this.readyCamera=!0", "this.camera.lookAt(this.look),e.sharedCity?.updateCompass(this.camera.position,this.look),this.readyCamera=!0"],
 
   // Native 0.75 Kuzma model, winter hat, and quilted jacket for each player.
   ["function wd(e,t,n,r){", "function wd(e,t,n,r,sharedAvatar=false){"],
@@ -108,6 +109,19 @@ const rendererHooks = [
 let html = await readFile(resolve(project, "index.html"), "utf8");
 html = replaceOnce(html, "</head>", '  <link rel="stylesheet" href="./assets/shared-city.css">\n</head>');
 html = replaceOnce(html, 'href="./play/?multiplayer=1"', 'href="?multiplayer=1"');
+html = replaceOnce(html, '<section id="hud" hidden aria-label="Игровой интерфейс">', `<section id="hud" hidden aria-label="Игровой интерфейс">
+      <div id="shared-city-compass" role="group" aria-label="Компас игроков" hidden>
+        <div class="compass-dial">
+          <span class="compass-cardinal" data-direction="north" aria-hidden="true">N</span>
+          <span class="compass-cardinal" data-direction="east" aria-hidden="true">E</span>
+          <span class="compass-cardinal" data-direction="south" aria-hidden="true">S</span>
+          <span class="compass-cardinal" data-direction="west" aria-hidden="true">W</span>
+          <div class="compass-players"></div>
+        </div>
+        <div class="compass-nearby" role="img" hidden>
+          <span lang="ru">Рядом</span><span lang="en">Nearby</span> <b></b>
+        </div>
+      </div>`);
 html = replaceOnce(html, '<div class="intro-buttons">', `<label id="shared-city-player-name" hidden>
           <span>Имя игрока</span>
           <input type="text" name="playerName" placeholder="Кузьма" autocomplete="off" autocapitalize="off" spellcheck="false"
@@ -151,6 +165,7 @@ await Promise.all([
   writeFile(resolve(destination, simulation), patchedSimulation),
   copyFile(resolve(project, "multiplayer/camera.js"), resolve(destination, "assets/shared-city-camera.js")),
   copyFile(resolve(project, "multiplayer/client.js"), resolve(destination, "assets/shared-city-client.js")),
+  copyFile(resolve(project, "multiplayer/compass.js"), resolve(destination, "assets/shared-city-compass.js")),
   writeFile(resolve(destination, "assets/shared-city-config.js"),
     `export const defaultServer = ${JSON.stringify(process.env.KUZMATA_PUBLIC_SERVER ?? "")};\n`),
   copyFile(resolve(project, "multiplayer/outfit.js"), resolve(destination, "assets/shared-city-outfit.js")),

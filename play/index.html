@@ -80,6 +80,18 @@
     </section>
 
     <section id="hud" hidden aria-label="Игровой интерфейс">
+      <div id="shared-city-compass" role="group" aria-label="Компас игроков" hidden>
+        <div class="compass-dial">
+          <span class="compass-cardinal" data-direction="north" aria-hidden="true">N</span>
+          <span class="compass-cardinal" data-direction="east" aria-hidden="true">E</span>
+          <span class="compass-cardinal" data-direction="south" aria-hidden="true">S</span>
+          <span class="compass-cardinal" data-direction="west" aria-hidden="true">W</span>
+          <div class="compass-players"></div>
+        </div>
+        <div class="compass-nearby" role="img" hidden>
+          <span lang="ru">Рядом</span><span lang="en">Nearby</span> <b></b>
+        </div>
+      </div>
       <div id="blackout" hidden><strong>Кузьма вырубился</strong><span id="wake-up"></span></div>
       <div class="hud-status">
         <div class="objective">
