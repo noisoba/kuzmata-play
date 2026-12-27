@@ -45,6 +45,8 @@ const entryHooks = [
   ["B.command=e=>{", "B.command=(e,shift)=>{"],
   ['e===`KeyE`&&Pt()', 'e===`KeyE`&&Pt(shift)'],
 
+  ['function jt(){X(', 'function jt(){if(sharedCity){X(`ПАМЯТКА`,sharedCityHelp(Tt,Z));F(`continue`).onclick=()=>R.close();F(`show-touch`).onclick=()=>{B.showTouchControls(),R.close()};return;}X('],
+
   // Attach network state before the view starts drawing the same city.
   ["H=new t(wt);", "H=new t(wt);sharedCity?.attach(H,{groundAt:(x,z)=>Pe({x,z}),groundPose:de,clearActions:()=>B.clearActions(!0)});"],
   ["B.reset(),pt||Ct(", "B.reset(),sharedCity?.connect(),sharedCity||pt||Ct("],
@@ -60,9 +62,13 @@ const entryHooks = [
 
 const rendererHooks = [
   ["function Gg(e){", "function Gg(e){if(e.kind===`moped`)return buildMoped(e,{Group:yr,Mesh:X,Material:Z,Box:go,Cylinder:vo});"],
-  ["this.human=fg(t.scene,t.animations,void 0,o)", "this.sharedCityRig=tp(t.scene),this.sharedCityAnimations=t.animations,this.human=fg(t.scene,t.animations,void 0,o)"],
+  ["function fg(e,t,n,r){", "function fg(e,t,n,r,remote){"],
+  ["n&&(t.material=Array.isArray(t.material)?t.material.map(e=>e.clone()):t.material.clone())", "(n||remote)&&(t.material=Array.isArray(t.material)?t.material.map(e=>e.clone()):t.material.clone())"],
+  ["u=n?void 0:l(tp(e))", "u=n||remote?void 0:l(tp(e))"],
+  ["i.color.setHex(0xc78a04),i.side=0;", "i.color.setHex(0xc78a04),i.side=0,n.name=`kuzma-cap-cloth`,r.name=`kuzma-cap-stitch`,i.name=`kuzma-cap-underside`;"],
+  ["this.human=fg(t.scene,t.animations,void 0,o)", "this.buildSharedAvatar=()=>fg(tp(this.sharedCityRig),t.animations,void 0,o,!0),this.sharedCityRig=tp(t.scene),this.human=fg(t.scene,t.animations,void 0,o)"],
   ["this.skyDome.position.copy(this.camera.position),this.renderer.render(this.scene,this.camera)",
-    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&!i&&(this.marker.visible=!1,updateSharedCityActors(this,e.sharedCity,t,color=>fg(tp(this.sharedCityRig),this.sharedCityAnimations,{top:color,trousers:3554118,face:2}))),this.renderer.render(this.scene,this.camera)"],
+    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(i?this.stageHero:this.hero,e.sharedCity.outfit),!i&&(this.marker.visible=!1,updateSharedCityActors(this,e.sharedCity,t))),this.renderer.render(this.scene,this.camera)"],
   ["let c=s?n:r;", "let c=s?(e.sharedCitySeat===`passenger`?ne(n,.55,.18):n):r;"],
   ["r<2,n,o.importedWheels?t:t.children[0]", "r<(o.rearWheel??2),n,o.importedWheels?t:t.children[0]"],
 ];
@@ -71,19 +77,26 @@ let html = await readFile(resolve(project, "index.html"), "utf8");
 html = replaceOnce(html, "</head>", '  <link rel="stylesheet" href="./assets/shared-city.css">\n</head>');
 html = replaceOnce(html, "</div>\n      </div>\n      <div class=\"hero-location\">",
   '<a id="shared-city-mode" class="secondary" href="?multiplayer=1">Общий город</a></div>\n      </div>\n      <div class="hero-location">');
-html = replaceOnce(html, '<div id="world"></div>', `<div id="world"></div>
+html = replaceOnce(html, '<div class="intro-buttons">', `<fieldset id="shared-city-outfit" hidden>
+          <legend>Одежда Кузьмы</legend>
+          <label>Кепка <input type="color" name="capColor" value="#efba04"></label>
+          <label>Куртка <input type="color" name="jacketColor" value="#285f9e"></label>
+        </fieldset>
+        <div class="intro-buttons">`);
+html = replaceOnce(html, '<div id="world"></div>',  `<div id="world"></div>
     <div id="shared-city-connection">
       <output id="shared-city-status" aria-live="polite" hidden></output>
       <button id="shared-city-retry" type="button" hidden>Подключиться снова</button>
+      <span id="shared-city-hint" hidden></span>
     </div>`);
 
 const patchedEntry = entryHooks.reduce(
   (source, [marker, replacement]) => replaceOnce(source, marker, replacement),
-  'import {createSharedCity} from "./shared-city-client.js";\nconst sharedCity=createSharedCity();\n' + entrySource,
+  'import {createSharedCity,sharedCityHelp} from "./shared-city-client.js";\nconst sharedCity=createSharedCity();\n' + entrySource,
 );
 const patchedRenderer = rendererHooks.reduce(
   (source, [marker, replacement]) => replaceOnce(source, marker, replacement),
-  'import {buildMoped,updateSharedCityActors} from "./shared-city-scene.js";\n' + renderSource,
+  'import {applyKuzmaOutfit,buildMoped,updateSharedCityActors} from "./shared-city-scene.js";\n' + renderSource,
 );
 
 await mkdir(destination, { recursive: true });
@@ -93,6 +106,7 @@ await Promise.all([
   writeFile(resolve(destination, entry), patchedEntry),
   writeFile(resolve(destination, renderer), patchedRenderer),
   copyFile(resolve(project, "multiplayer/client.js"), resolve(destination, "assets/shared-city-client.js")),
+  copyFile(resolve(project, "multiplayer/outfit.js"), resolve(destination, "assets/shared-city-outfit.js")),
   copyFile(resolve(project, "multiplayer/scene.js"), resolve(destination, "assets/shared-city-scene.js")),
   copyFile(resolve(project, "multiplayer/styles.css"), resolve(destination, "assets/shared-city.css")),
   copyFile(resolve(project, sdkDirectory, "colyseus.js"), resolve(destination, "assets/shared-city-sdk.js")),

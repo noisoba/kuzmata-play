@@ -6,6 +6,7 @@ With the `kuzmata-backend` checkout alongside this one, run `node scripts/play.m
 
 To build the static client separately, run `npm ci` and then `npm run build`. The command writes `dist/`. The multiplayer page is `/?multiplayer=1`. Its default backend is the page origin. For a separate backend origin, add `&server=http%3A%2F%2F127.0.0.1%3A2567`.
 
+- Pick Kuzma’s cap and jacket colors on the shared-city start screen. The game remembers both colors on this browser and shares them with other players.
 - Walk and drive with WASD, arrows, or the touch stick. While driving, hold **S**, down, or the touch brake to slow down and then reverse.
 - Press **E** or the on-screen prompt to take the indicated seat or exit at low speed. On desktop, **Shift+E** selects the passenger seat in Tesla.
 - Meet by the garage on Javakhishvili Street. Tesla is at the spawn and the moped is about four metres farther along the street. The radar marks Tesla in blue and the moped in amber. Taking the moped as driver triggers a police response.

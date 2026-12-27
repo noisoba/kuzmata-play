@@ -38,3 +38,55 @@
     left: 0.65rem;
   }
 }
+
+#shared-city-outfit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  width: fit-content;
+  margin: 0 0 0.85rem;
+  padding: 0.35rem 0.75rem 0.55rem;
+  border: 1px solid #d5faff40;
+  border-radius: 0.5rem;
+  background: #101923c9;
+}
+
+#shared-city-outfit[hidden] {
+  display: none;
+}
+
+#shared-city-outfit legend {
+  padding: 0 0.35rem;
+  color: #d3f777;
+  font-weight: 800;
+}
+
+#shared-city-outfit label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+}
+
+#shared-city-outfit input {
+  width: 2rem;
+  height: 1.65rem;
+  border: 1px solid #d5faff50;
+  border-radius: 0.25rem;
+  background: #16212b;
+  cursor: pointer;
+}
+
+#shared-city-connection {
+  flex-wrap: wrap;
+  max-width: calc(100% - 2rem);
+}
+
+#shared-city-hint {
+  padding: 0.45rem 0.7rem;
+  border-left: 2px solid #d3f777;
+  border-radius: 0.35rem;
+  color: #e9f3f5;
+  background: #101923ed;
+  font-size: 0.82rem;
+}

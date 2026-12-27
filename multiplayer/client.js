@@ -1,3 +1,14 @@
+import { readOutfit } from "./shared-city-outfit.js";
+
+const outfitKey = "kuzmata.sharedCity.outfit";
+function savedOutfit() {
+  try {
+    return readOutfit(JSON.parse(localStorage.getItem(outfitKey)));
+  } catch {
+    return readOutfit();
+  }
+}
+
 const params = new URLSearchParams(location.search);
 const vehicleNames = { tesla: "Tesla", moped: "мопед" };
 const zeroInput = { throttle: 0, steer: 0, brake: false, moveX: 0, moveZ: 0, yaw: 0 };
@@ -34,11 +45,29 @@ class SharedCity {
   lag = params.has("debug") ? clamp(Number(params.get("lag")) || 0, 0, 500) : 0;
 
   constructor() {
+    this.outfit = savedOutfit();
+    const wardrobe = document.querySelector("#shared-city-outfit");
+    wardrobe.hidden = false;
+    for (const picker of wardrobe.querySelectorAll("input")) {
+      picker.value = this.outfit[picker.name];
+      picker.addEventListener("input", () => {
+        this.outfit = readOutfit({ ...this.outfit, [picker.name]: picker.value });
+      });
+      picker.addEventListener("change", () => {
+        try {
+          localStorage.setItem(outfitKey, JSON.stringify(this.outfit));
+        } catch {
+          // The selection still applies when storage is disabled.
+        }
+        this.send("outfit", this.outfit);
+      });
+    }
     this.status = document.querySelector("#shared-city-status");
     this.retry = document.querySelector("#shared-city-retry");
     this.retry.onclick = () => this.connect();
     addEventListener("blur", () => this.stop());
     this.setStatus("Общий Тбилиси");
+    this.hint = document.querySelector("#shared-city-hint");
     const city = this;
     window.kuzmataMultiplayer = Object.freeze({
       get sessionId() {
@@ -97,7 +126,7 @@ class SharedCity {
       if (typeof roomId !== "string" || !roomId) throw new Error("Сервер не сообщил ID города");
       await import("./shared-city-sdk.js");
       const client = new globalThis.Colyseus.Client(endpoint.href);
-      const room = await client.joinById(roomId);
+      const room = await client.joinById(roomId, this.outfit);
       room.reconnection.enabled = false;
       this.room = room;
       this.lastPacket = performance.now();
@@ -125,6 +154,7 @@ class SharedCity {
     this.snapshot = null;
     this.input = zeroInput;
     this.clearActions?.();
+    this.hint.hidden = true;
     this.setStatus(text, true);
   }
 
@@ -178,6 +208,15 @@ class SharedCity {
     if (!local) return;
     const seat = local.seat === "passenger" ? "пассажир" : local.vehicleId ? "водитель" : "пешком";
     this.setStatus(`Тбилиси · ${Object.keys(this.snapshot.players).length} · ${seat}`);
+    const instruction = local.wanted
+      ? "Розыск · уйди от патруля"
+      : local.seat === "passenger"
+        ? "Пассажир · выход после остановки"
+        : local.seat === "driver"
+          ? (matchMedia("(pointer: coarse)").matches ? "Стик вниз · тормоз и задний ход" : "S или ↓ · тормоз и задний ход")
+          : "";
+    if (this.hint.textContent !== instruction) this.hint.textContent = instruction;
+    this.hint.hidden = !instruction;
   }
 
   get local() {
@@ -393,4 +432,18 @@ class SharedCity {
     if (!this.room) return [];
     return [...this.players].filter(([id]) => id !== this.room.sessionId);
   }
+}
+
+export function sharedCityHelp(primaryButton, arrow) {
+  return `<h2>Управление</h2>
+    <div class="key-list">
+      <div><span>Ходьба и вождение</span><kbd>W A S D</kbd> <kbd>↑ ↓ ← →</kbd></div>
+      <div><span>Тормоз и задний ход</span><kbd>S</kbd> <kbd>↓</kbd></div>
+      <div><span>Сесть или выйти после остановки</span><kbd>E</kbd></div>
+      <div><span>Пассажирское место в Tesla</span><kbd>Shift</kbd> + <kbd>E</kbd></div>
+      <div><span>Карта / меню</span><kbd>Q</kbd> <kbd>Esc</kbd></div>
+    </div>
+    <p class="mobile-note">На телефоне используй стик и кнопку действия. Если за рулём Tesla уже кто-то сидит, кнопка «Пассажир» займёт свободное место рядом.</p>
+    <p class="mobile-note">Встретьтесь у белой Tesla. Синий маркер на радаре показывает Tesla, янтарный — мопед. Сядь за руль мопеда, чтобы началась погоня. Цвет кепки и куртки можно выбрать на главном экране.</p>
+    ${primaryButton}Понятно ${arrow}</button><div class="panel-links"><button id="show-touch" class="secondary">Показать экранные кнопки</button></div>`;
 }

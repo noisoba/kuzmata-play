@@ -1,6 +1,62 @@
-const paint = [0x9b5430, 0x397398, 0x6a4589, 0x488759];
+import { readOutfit, standardOutfit } from "./shared-city-outfit.js";
 
-export function updateSharedCityActors(view, city, dt, buildAvatar) {
+const fittedLooks = new WeakMap();
+const capShades = {
+  "kuzma-cap-cloth": [0xefba04, 0xba8000, 1],
+  "kuzma-cap-stitch": [0xbd7907, 9193728, 0.62],
+  "kuzma-cap-underside": [0xc78a04, 0xba8000, 0.76],
+};
+
+export function applyKuzmaOutfit(actor, appearance) {
+  const { capColor, jacketColor } = appearance;
+  let look = fittedLooks.get(actor);
+  if (!look) {
+    if (capColor === standardOutfit.capColor && jacketColor === standardOutfit.jacketColor) return;
+    const cap = new Set();
+    actor.getObjectByName("fitted-cap")?.traverse(mesh => {
+      if (mesh.material && Object.hasOwn(capShades, mesh.material.name)) cap.add(mesh.material);
+    });
+    const jackets = [];
+    actor.traverse(mesh => {
+      const original = mesh.geometry?.getAttribute("color");
+      if (!original || !mesh.material?.name?.includes("original top")) return;
+      mesh.geometry = mesh.geometry.clone();
+      mesh.material = mesh.material.clone();
+      // Retain the original quilted shading under the chosen color.
+      const neutral = original.clone();
+      for (let i = 0; i < neutral.count; i++) {
+        const level = Math.min(1, original.getZ(i) / 0.18);
+        neutral.setXYZ(i, level, level, level);
+      }
+      jackets.push({ mesh, original, neutral });
+    });
+    look = { cap, jackets };
+    fittedLooks.set(actor, look);
+  }
+  if (look.capColor !== capColor) {
+    for (const material of look.cap) {
+      const [original, glow, shade] = capShades[material.name];
+      if (capColor === standardOutfit.capColor) {
+        material.color.setHex(original);
+        material.emissive.setHex(glow);
+      } else {
+        material.color.set(capColor).multiplyScalar(shade);
+        material.emissive.copy(material.color).multiplyScalar(0.65);
+      }
+    }
+    look.capColor = capColor;
+  }
+  if (look.jacketColor !== jacketColor) {
+    for (const { mesh, original, neutral } of look.jackets) {
+      const classic = jacketColor === standardOutfit.jacketColor;
+      mesh.geometry.setAttribute("color", classic ? original : neutral);
+      mesh.material.color.set(classic ? "#ffffff" : jacketColor);
+    }
+    look.jacketColor = jacketColor;
+  }
+}
+
+export function updateSharedCityActors(view, city, dt) {
   const actors = view.sharedCityActors ??= new Map();
   const players = new Map(city.remotePlayers());
   for (const [id, avatar] of actors) {
@@ -13,14 +69,15 @@ export function updateSharedCityActors(view, city, dt, buildAvatar) {
     let avatar = actors.get(id);
     if (pose.vehicleId && !avatar) continue;
     if (!avatar) {
-      const color = paint[Array.from(id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % paint.length];
-      avatar = buildAvatar(color);
+      avatar = view.buildSharedAvatar();
+      avatar.player.traverse(mesh => { if (mesh.isMesh) mesh.castShadow = true; });
       avatar.player.name = `kuzma-${id}`;
       view.scene.add(avatar.player);
       actors.set(id, avatar);
     }
     avatar.player.visible = !pose.vehicleId;
     if (!avatar.player.visible) continue;
+    applyKuzmaOutfit(avatar.player, readOutfit(pose));
     view.place(avatar.player, pose);
     avatar.player.position.y = city.groundAt(pose.x, pose.z);
     avatar.update(dt, 0, 1, 0, 0);
