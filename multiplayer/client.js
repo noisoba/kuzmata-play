@@ -71,7 +71,7 @@ class SharedCity {
   }
 
   setStatus(text, canRetry = false) {
-    this.status.textContent = text;
+    if (this.status.textContent !== text) this.status.textContent = text;
     this.status.hidden = false;
     this.retry.hidden = !canRetry;
   }
@@ -94,9 +94,11 @@ class SharedCity {
       });
       if (!response.ok) throw new Error("Сервер города недоступен");
       const { roomId } = await response.json();
+      if (typeof roomId !== "string" || !roomId) throw new Error("Сервер не сообщил ID города");
       await import("./shared-city-sdk.js");
       const client = new globalThis.Colyseus.Client(endpoint.href);
       const room = await client.joinById(roomId);
+      room.reconnection.enabled = false;
       this.room = room;
       this.lastPacket = performance.now();
       room.onMessage("state", (state) => this.receive(room, state, false));
