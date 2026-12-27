@@ -2,7 +2,9 @@
 
 The original browser release is at `index.html`. The shared-city build uses KuzmaTA 0.75 build `202612271701` from commit `83228b32b338b63c83bb4c30f4fcfa82e5253e18`, including the expanded Tbilisi map, WebGL scene, controls, and solo mode.
 
-With the `kuzmata-backend` checkout alongside this one, run `node scripts/play.mjs` from the backend checkout. Open `http://127.0.0.1:2567/?multiplayer=1`. The game is also available in solo mode at the same origin without query parameters.
+Run `npm start` from the repository root with Node.js 24 or later. This installs dependencies for the browser client and the backend in `server/`, builds both, and starts the game. Open `http://127.0.0.1:2567/?multiplayer=1`. The game is also available in solo mode at the same origin without query parameters.
+
+Use `npm start -- --no-install` when dependencies are already installed. Standalone server commands and multiplayer tests are documented in [server/README.md](server/README.md).
 
 To build the static client separately, run `npm ci` and then `npm run build`. The command writes `dist/`. The multiplayer page is `/?multiplayer=1`. Its default backend is the page origin. For a separate backend origin, add `&server=http%3A%2F%2F127.0.0.1%3A2567`.
 

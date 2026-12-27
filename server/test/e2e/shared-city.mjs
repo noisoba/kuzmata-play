@@ -1,0 +1,575 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+let origin;
+let multiplayer;
+let output;
+let browserLoopback;
+const evidence = [];
+const problems = [];
+const contexts = new Set();
+const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const offset = (pose, right, forward) => ({
+  x: pose.x + right * Math.cos(pose.yaw) - forward * Math.sin(pose.yaw),
+  z: pose.z - right * Math.sin(pose.yaw) - forward * Math.cos(pose.yaw),
+});
+const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const at = (data, id = data.id) => data.state.players[id];
+const ride = (data, id) => data.state.vehicles[id ?? at(data)?.vehicleId];
+
+async function until(label, inspect, timeout = 15_000) {
+  const deadline = Date.now() + timeout;
+  do {
+    const result = await inspect();
+    if (result) return result;
+    await sleep(50);
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out: ${label}`);
+}
+
+async function state(page) {
+  return page.evaluate(() => {
+    const diagnostics = window.kuzmataMultiplayer;
+    return {
+      id: diagnostics?.sessionId,
+      state: diagnostics?.snapshot(),
+      render: diagnostics?.rendered(),
+      effects: diagnostics?.effects() ?? [],
+    };
+  });
+}
+
+async function waitState(page, label, predicate, timeout) {
+  return until(label, async () => {
+    const data = await state(page);
+    if (data.state && predicate(data)) return data;
+  }, timeout);
+}
+
+async function whileHeld(page, keys, action) {
+  await page.bringToFront();
+  const pressed = [];
+  try {
+    for (const key of keys) {
+      await page.keyboard.down(key);
+      pressed.push(key);
+    }
+    return await action();
+  } finally {
+    for (const key of pressed.reverse()) await page.keyboard.up(key);
+  }
+}
+
+async function hold(page, keys, duration) {
+  return whileHeld(page, keys, () => sleep(duration));
+}
+
+async function humanPress(page, key) {
+  await page.keyboard.press(key);
+}
+
+function observe(page) {
+  function record(problem) {
+    if (!problems.includes(problem)) problems.push(problem);
+  }
+  page.on('pageerror', error => record(error.stack ?? String(error)));
+  page.on('requestfailed', request => {
+    const reason = request.failure()?.errorText;
+    if (reason !== 'net::ERR_ABORTED') record(`${reason} ${request.url()}`);
+  });
+  page.on('response', response => {
+    if (new URL(response.url()).pathname === '/api/stats' && [404, 405].includes(response.status())) return;
+    if (response.status() >= 400) record(`${response.status()} ${response.url()}`);
+  });
+}
+
+async function preserveBrowserWebSocketArguments(context) {
+  // Colyseus tries Node-style protocol options before falling back to the browser
+  // constructor. Playwright's route wrapper defers validation until after the call.
+  await context.addInitScript(() => {
+    function validate(WebSocketConstructor) {
+      return new Proxy(WebSocketConstructor, {
+        construct(target, args, newTarget) {
+          const protocols = args[1];
+          if (protocols && typeof protocols === 'object' && !Array.isArray(protocols)) {
+            throw new TypeError('Expected a WebSocket subprotocol or a list of subprotocols');
+          }
+          return Reflect.construct(target, args, newTarget);
+        },
+      });
+    }
+    let constructor = validate(globalThis.WebSocket);
+    Object.defineProperty(globalThis, 'WebSocket', {
+      configurable: true,
+      get: () => constructor,
+      set: next => { constructor = validate(next); },
+    });
+  });
+}
+
+async function pageFor(browser, delay = 0) {
+  const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+  contexts.add(context);
+  context.once('close', () => contexts.delete(context));
+  await context.addInitScript(() => {
+    if (location.origin !== 'null') {
+      localStorage.setItem('kuzmata.v1', JSON.stringify({
+        graphics: 'low', shadows: false, reflections: false, fpsLimit: 30, muted: true,
+      }));
+    }
+  });
+  if (browserLoopback) {
+    await browserLoopback.configure(context, delay);
+  } else if (delay) {
+    await context.routeWebSocket(/^wss?:/, connection => {
+      const server = connection.connectToServer();
+      let closed = false;
+      connection.onClose(() => { closed = true; server.close(); });
+      server.onClose(() => { closed = true; connection.close(); });
+      connection.onMessage(async message => {
+        await sleep(delay);
+        if (!closed) server.send(message);
+      });
+      server.onMessage(async message => {
+        await sleep(delay);
+        if (!closed) connection.send(message);
+      });
+    });
+  }
+  if (browserLoopback || delay) await preserveBrowserWebSocketArguments(context);
+  const page = await context.newPage();
+  observe(page);
+  return { context, page };
+}
+
+async function assertRendered(page) {
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('#world canvas');
+    return canvas && canvas.width > 0 && canvas.height > 0 && canvas.getContext('webgl2');
+  }, undefined, { timeout: 10_000 });
+}
+
+async function load(page, url) {
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.locator('#start:enabled').waitFor({ timeout: 120_000 });
+  assert.match(await page.locator('#title').textContent(), /0\.75/);
+  assert.match(await page.locator('.build-number').textContent(), /202612271701/);
+}
+
+async function start(page) {
+  await page.locator('#start').click();
+  await assertRendered(page);
+}
+
+async function join(page) {
+  await load(page, multiplayer);
+  await start(page);
+  return waitState(page, 'local player joined', data => data.id && at(data));
+}
+
+async function walkTo(page, target, distance = 2.8) {
+  return until(`walk to ${target.x.toFixed(1)},${target.z.toFixed(1)}`, async () => {
+    const data = await state(page);
+    const player = at(data);
+    if (near(player, target) < distance) return data;
+    const yaw = data.render?.cameraYaw;
+    assert(Number.isFinite(yaw), 'walking direction requires cameraYaw');
+    const dx = target.x - player.x;
+    const dz = target.z - player.z;
+    const forward = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
+    const lateral = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+    const keys = [];
+    if (Math.abs(forward) >= Math.abs(lateral) * 0.43) keys.push(forward > 0 ? 'w' : 's');
+    if (Math.abs(lateral) >= Math.abs(forward) * 0.43) keys.push(lateral > 0 ? 'd' : 'a');
+    await hold(page, keys, Math.max(100, Math.min(290, near(player, target) * 145)));
+    await sleep(240);
+  }, 24_000);
+}
+
+function scene(data) {
+  return Object.fromEntries(Object.entries(data.state.vehicles).map(([id, vehicle]) => [id, {
+    x: Number(vehicle.x.toFixed(3)), z: Number(vehicle.z.toFixed(3)), yaw: Number(vehicle.yaw.toFixed(3)),
+    kind: vehicle.kind, driver: vehicle.driver, passenger: vehicle.passenger, target: vehicle.target,
+  }]));
+}
+
+async function capture(pages, stem) {
+  await Promise.all(pages.map((page, index) => page.screenshot({
+    path: resolve(output, `${stem}-${index + 1}.png`), timeout: 20_000,
+  })));
+}
+
+async function solo(browser) {
+  const { page, context } = await pageFor(browser);
+  try {
+    await load(page, origin);
+    await start(page);
+    assert.equal(await page.locator('#hud').evaluate(hud => hud.hidden), false);
+    await until('solo Tesla exit control is active', async () => {
+      return page.locator('#interact').evaluate(button => !button.hidden && /Выйти из машины/.test(button.textContent));
+    });
+    await humanPress(page, 'e');
+    await until('solo Tesla exit', async () => /Сесть в Tesla/.test(await page.locator('#interact').innerText()));
+    await hold(page, ['w'], 650);
+    await hold(page, ['s'], 650);
+    await until('solo Tesla prompt after walking', async () => {
+      return page.locator('#interact').evaluate(button => !button.hidden && /Сесть в Tesla/.test(button.textContent));
+    });
+    await humanPress(page, 'e');
+    await hold(page, ['w'], 1400);
+    const speed = Number(await page.locator('#speed').innerText());
+    assert(speed >= 10, `solo Tesla speed: ${speed}`);
+    evidence.push({ scenario: 'solo', webgl2: true, speed });
+  } finally {
+    await context.close();
+  }
+}
+
+async function simultaneous(browser) {
+  const [a, b] = await Promise.all([pageFor(browser, 75), pageFor(browser, 75)]);
+  await Promise.all([load(a.page, multiplayer), load(b.page, multiplayer)]);
+  await Promise.all([
+    a.page.locator('input[name="playerName"]').fill('Игрок_1'),
+    b.page.locator('input[name="playerName"]').fill('Игрок_2'),
+  ]);
+  await Promise.all([start(a.page), start(b.page)]);
+  const [first, second] = await Promise.all([a, b].map(({ page }) => {
+    return waitState(page, 'two distinct players', data => Object.keys(data.state.players).length === 2);
+  }));
+  assert.notEqual(first.id, second.id);
+  assert(first.state.roomId);
+  assert.equal(first.state.roomId, second.state.roomId);
+  assert.equal(first.state.players[second.id].playerName, 'Игрок_2');
+  assert.equal(second.state.players[first.id].playerName, 'Игрок_1');
+  assert(Number.isFinite(first.state.cityTime) && Number.isFinite(second.state.cityTime));
+  assert(Math.abs(first.state.cityTime - second.state.cityTime) < 0.6);
+  assert.deepEqual(Object.keys(first.state.vehicles).sort(), Object.keys(second.state.vehicles).sort());
+  const traffic = Object.keys(first.state.vehicles).filter(id => id.startsWith('traffic-')).sort();
+  const police = Object.keys(first.state.vehicles).filter(id => id.startsWith('police-')).sort();
+  assert(traffic.length >= 10 && police.length >= 2);
+  evidence.push({ scenario: 'simultaneous join', roomId: first.state.roomId, players: [first.id, second.id], traffic, police });
+  return { a, b, first, second };
+}
+
+async function sharedTesla(a, b, first, second) {
+  const tesla = ride(first, 'tesla-1');
+  await walkTo(a.page, tesla);
+  await walkTo(b.page, tesla);
+  await Promise.all([humanPress(a.page, 'e'), humanPress(b.page, 'e')]);
+  const race = await waitState(a.page, 'one Tesla driver', data => ride(data, 'tesla-1').driver);
+  const driverId = ride(race, 'tesla-1').driver;
+  assert([first.id, second.id].includes(driverId));
+  const driver = driverId === first.id ? a : b;
+  const passenger = driver === a ? b : a;
+  const passengerId = driver === a ? second.id : first.id;
+  const passengerView = await state(passenger.page);
+  if (at(passengerView).seat !== 'passenger') await humanPress(passenger.page, 'Shift+e');
+  const ready = await waitState(driver.page, 'Tesla driver and passenger', data => {
+    const car = ride(data, 'tesla-1');
+    return car.driver === driverId && car.passenger === passengerId;
+  });
+  const start = ride(ready, 'tesla-1');
+  try {
+    await whileHeld(driver.page, ['w'], () => waitState(driver.page, 'Tesla accelerates with both seats occupied', data => {
+      const car = ride(data, 'tesla-1');
+      return near(car, start) > 2.25 && car.driver === driverId && car.passenger === passengerId;
+    }, 5000));
+  } catch (error) {
+    const data = await state(driver.page);
+    throw new Error(`${error.message}: ${JSON.stringify({ start, current: ride(data, 'tesla-1') })}`, { cause: error });
+  }
+  await stopCar(driver.page, 'tesla-1');
+  const travelled = await waitState(passenger.page, 'both seats travel in one Tesla', data => {
+    const car = ride(data, 'tesla-1');
+    return near(car, start) > 2 && car.driver === driverId && car.passenger === passengerId &&
+      near(at(data, driverId), car) < 3 && near(at(data, passengerId), car) < 3;
+  });
+  await humanPress(passenger.page, 'e');
+  await waitState(driver.page, 'passenger exited', data => !at(data, passengerId).vehicleId && !ride(data, 'tesla-1').passenger);
+  evidence.push({ scenario: 'shared Tesla', tesla: 'tesla-1', driverId, passengerId, distance: near(ride(travelled, 'tesla-1'), start) });
+  return { driver, passenger, driverId, passengerId };
+}
+
+async function chase(browser, driver, passenger, passengerId) {
+  const late = await pageFor(browser);
+  await load(late.page, multiplayer);
+  const initial = await state(passenger.page);
+  const tesla = ride(initial, 'tesla-1');
+  await walkTo(passenger.page, offset(tesla, 2, -3.9), 0.55);
+  await walkTo(passenger.page, offset(tesla, -2.9, -3.9), 0.55);
+  await walkTo(passenger.page, ride(initial, 'moped-1'), 1.8);
+  await humanPress(passenger.page, 'e');
+  await waitState(passenger.page, 'moped theft starts wanted', data => at(data).vehicleId === 'moped-1' && at(data).wanted > 0);
+  const assigned = await waitState(driver.page, 'patrol assigned in observer view', data => {
+    return Object.values(data.state.vehicles).some(car => car.kind === 'police' && car.target === passengerId);
+  });
+  const patrolId = Object.entries(assigned.state.vehicles).find(([, car]) => car.kind === 'police' && car.target === passengerId)[0];
+  await start(late.page);
+  const third = await waitState(late.page, 'late player joined', data => data.id && at(data));
+  assert.equal(third.state.roomId, assigned.state.roomId);
+  assert.equal(ride(third, patrolId).target, passengerId);
+  assert.equal(ride(third, 'moped-1').driver, passengerId);
+  assert(ride(third, 'tesla-1').driver);
+  assert.equal(Object.keys(third.state.players).length, 3);
+  evidence.push({
+    scenario: 'pursuit and late join', patrolId, wanted: passengerId, latePlayer: third.id,
+    vehicles: scene(third),
+  });
+  return { late, third, patrolId };
+}
+
+async function leaveAndRejoin(browser, driver, driverId, passenger) {
+  const before = await state(passenger.page);
+  await driver.page.bringToFront();
+  await driver.page.keyboard.down('s');
+  await sleep(350);
+  await driver.context.close();
+  await waitState(passenger.page, 'disconnected driver removed and Tesla seat freed', data => {
+    const tesla = ride(data, 'tesla-1');
+    return !at(data, driverId) && !tesla.driver && tesla.throttle === 0 && Math.abs(tesla.speed) < 0.5;
+  });
+  const rejoining = await pageFor(browser, 75);
+  const back = await join(rejoining.page);
+  assert.notEqual(back.id, driverId);
+  assert.equal(back.state.roomId, before.state.roomId);
+  assert.deepEqual(Object.keys(back.state.vehicles).sort(), Object.keys(before.state.vehicles).sort());
+  assert.equal(back.state.players[driverId], undefined);
+  evidence.push({ scenario: 'disconnect and rejoin', originalPlayer: driverId, newPlayer: back.id, roomId: back.state.roomId, delayPerDirectionMs: 75 });
+}
+
+
+async function stopCar(page, id) {
+  await until(`${id} brakes to a stop`, async () => {
+    const car = ride(await state(page), id);
+    if (Math.abs(car.speed) < 0.75) return true;
+    await hold(page, [car.speed > 0 ? 's' : 'w'], Math.min(1000, Math.abs(car.speed) * 90));
+    await sleep(200);
+  });
+}
+
+async function sameImpact(source, witness, label, fromTick, predicate) {
+  const first = await waitState(source, label, data => data.effects.some(effect => effect.tick >= fromTick && predicate(effect)));
+  const effect = first.effects.find(effect => effect.tick >= fromTick && predicate(effect));
+  await waitState(witness, `observer sees ${label}`, data => {
+    return data.effects.some(event => predicate(event) && near(event, effect) < 0.01);
+  });
+  return effect;
+}
+
+async function settled(source, witness, vehicleIds) {
+  return until('both rendered views converge after impact', async () => {
+    const [a, b] = await Promise.all([state(source), state(witness)]);
+    const agreed = vehicleIds.every(id => {
+      const aState = ride(a, id);
+      const bState = ride(b, id);
+      const aRendered = a.render?.vehicles?.[id];
+      const bRendered = b.render?.vehicles?.[id];
+      return aRendered && bRendered && Math.abs(aState.speed) < 0.45 && Math.abs(bState.speed) < 0.45 &&
+        near(aState, bState) < 0.15 && near(aRendered, bRendered) < 0.25 &&
+        near(aRendered, aState) < 0.25 && near(bRendered, bState) < 0.25;
+    });
+    if (agreed) return { tick: Math.max(a.state.tick, b.state.tick), source: scene(a), observer: scene(b) };
+  });
+}
+
+async function collisions(driver, passenger, late, third) {
+  const start = await state(driver.page);
+  await hold(passenger.page, ['w'], 1530);
+  const pair = await sameImpact(passenger.page, driver.page, 'moped and Tesla impact', start.state.tick - 2,
+    event => ['moped-1', 'tesla-1'].every(id => event.vehicles.includes(id)));
+  await stopCar(passenger.page, 'moped-1');
+  const sharedImpact = await settled(passenger.page, driver.page, ['moped-1', 'tesla-1']);
+  await capture([driver.page, passenger.page], 'same-impact');
+  evidence.push({ scenario: 'Tesla and moped collision', event: pair, settled: sharedImpact });
+
+  const stopped = await state(driver.page);
+  const tesla = ride(stopped, 'tesla-1');
+  // The pursuing patrol can stay in front of the stopped Tesla after the impact.
+  // Approach through the space the Tesla just drove out of.
+  await walkTo(late.page, offset(tesla, 2.2, -4), 0.55);
+  await walkTo(late.page, offset(tesla, 0, -4), 0.45);
+  const roadBefore = await state(driver.page);
+  const pedestrianBefore = at(roadBefore, third.id);
+  const pedestrian = await whileHeld(driver.page, ['s'], () => sameImpact(
+    driver.page, late.page, 'Tesla pushes the pedestrian', roadBefore.state.tick - 2,
+    event => event.playerId === third.id && event.vehicles.includes('tesla-1'),
+  ));
+  await stopCar(driver.page, 'tesla-1');
+  const footAfter = await waitState(late.page, 'pedestrian displaced', data => near(at(data), pedestrianBefore) > 0.3);
+  evidence.push({ scenario: 'pedestrian collision', event: pedestrian, displacement: near(at(footAfter), pedestrianBefore) });
+  const wallBefore = await state(passenger.page);
+  await hold(passenger.page, ['s'], 3650);
+  const wall = await sameImpact(passenger.page, driver.page, 'moped hits a city wall', wallBefore.state.tick - 2,
+    event => event.obstacle === 'wall' && event.vehicles.includes('moped-1'));
+  const wallAfter = await settled(passenger.page, driver.page, ['moped-1']);
+  evidence.push({ scenario: 'city wall collision', event: wall, settled: wallAfter });
+
+  const heading = ride(await state(driver.page), 'tesla-1').yaw;
+  await hold(driver.page, ['s', 'd'], 1200);
+  const turned = await waitState(passenger.page, 'Tesla steers under delay', data => {
+    return Math.abs(angleDelta(ride(data, 'tesla-1').yaw, heading)) > 0.12;
+  });
+  evidence.push({ scenario: 'steering with 150ms round trip', turnRadians: angleDelta(ride(turned, 'tesla-1').yaw, heading) });
+}
+
+async function trafficCollision(browser) {
+  // Tabukashvili Street is outside the initial pursuit and within the expanded 0.75 map.
+  const { a, b, first } = await simultaneous(browser);
+  await walkTo(a.page, ride(first, 'tesla-1'));
+  await humanPress(a.page, 'e');
+  const initial = await waitState(a.page, 'Tesla driver on Tabukashvili Street', data => ride(data, 'tesla-1').driver === first.id);
+  const hit = await whileHeld(a.page, ['w'], () => sameImpact(
+    a.page, b.page, 'Tesla hits the parked traffic car', initial.state.tick - 2,
+    event => ['tesla-1', 'traffic-1'].every(id => event.vehicles.includes(id)),
+  ));
+  await stopCar(a.page, 'tesla-1');
+  const sharedTraffic = await settled(a.page, b.page, ['tesla-1', 'traffic-1']);
+  const displacement = near(ride(initial, 'traffic-1'), sharedTraffic.source['traffic-1']);
+  assert(displacement > 0.15, `traffic displacement: ${displacement}`);
+  evidence.push({ scenario: 'traffic collision', event: hit, displacement, settled: sharedTraffic });
+}
+
+async function normalPursuit(browser) {
+  const { a, b, first, second } = await simultaneous(browser);
+  await walkTo(a.page, ride(first, 'tesla-1'));
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'normal Tesla driver', data => ride(data, 'tesla-1').driver === first.id);
+  await walkTo(b.page, ride(second, 'tesla-1'));
+  await humanPress(b.page, 'Shift+e');
+  await waitState(b.page, 'normal Tesla passenger', data => at(data).seat === 'passenger');
+  await humanPress(b.page, 'e');
+  const dismounted = await waitState(b.page, 'normal passenger exits', data => !at(data).vehicleId);
+  await walkTo(b.page, ride(dismounted, 'moped-1'), 1.8);
+  await humanPress(b.page, 'e');
+  await waitState(b.page, 'normal moped theft', data => at(data).vehicleId === 'moped-1' && at(data).wanted > 0);
+  let patrolId;
+  const assigned = await waitState(a.page, 'normal patrol assigned', data => {
+    patrolId = Object.keys(data.state.vehicles).find(id => ride(data, id).target === second.id);
+    return patrolId;
+  });
+  const moved = await waitState(a.page, 'normal patrol drives on the street', data => {
+    const patrol = ride(data, patrolId);
+    return patrol.target === second.id && near(patrol, ride(assigned, patrolId)) > 2;
+  });
+  await waitState(b.page, 'suspect and observer see the same approaching patrol', data => {
+    return ride(data, patrolId).target === second.id && near(ride(data, patrolId), ride(moved, patrolId)) < 2;
+  });
+  await capture([a.page, b.page], 'same-pursuit');
+  evidence.push({ scenario: 'normal layout moving pursuit', patrolId, wanted: second.id, movement: near(ride(moved, patrolId), ride(assigned, patrolId)) });
+}
+
+async function launchPair(fixture) {
+  const env = { ...process.env, KUZMATA_HOST: '127.0.0.1', KUZMATA_PORT: '2767', KUZMATA_CITY_PORT: '2768' };
+  if (fixture) env.KUZMATA_INITIAL_PLACEMENT = fileURLToPath(new URL(fixture, import.meta.url));
+  else delete env.KUZMATA_INITIAL_PLACEMENT;
+  const city = spawn(process.execPath, ['scripts/play.mjs', '--no-install'], {
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    env,
+    stdio: 'inherit',
+  });
+  try {
+    await until('local test pair /city is ready', async () => {
+      if (city.exitCode !== null || city.signalCode !== null) throw new Error('test pair exited during startup');
+      try {
+        const response = await fetch(new URL('/city', origin), { signal: AbortSignal.timeout(1000) });
+        return response.ok && Boolean((await response.json()).roomId);
+      } catch {
+        return false;
+      }
+    }, 120_000);
+    return city;
+  } catch (error) {
+    await stopPair(city);
+    throw error;
+  }
+}
+
+async function stopPair(city) {
+  if (!city || city.exitCode !== null || city.signalCode !== null) return;
+  const exited = once(city, 'exit');
+  city.kill('SIGTERM');
+  await exited;
+}
+
+export async function runAcceptance({ browser, loopback = false, soloOnly = false, artifacts } = {}) {
+  const externalOrigin = process.env.KUZMATA_ORIGIN;
+  const transport = loopback ? 'Chromium and in-process Colyseus transport' : 'Chromium over HTTP and WebSocket';
+  assert(!(loopback && externalOrigin), 'KUZMATA_ORIGIN and --browser-loopback are mutually exclusive');
+  output = resolve(artifacts ?? process.env.KUZMATA_ARTIFACTS ?? 'artifacts');
+  evidence.length = 0;
+  problems.length = 0;
+  await mkdir(output, { recursive: true });
+
+  let pair;
+  const ownsBrowser = !browser;
+  try {
+    if (loopback) {
+      const { createBrowserLoopback, loopbackOrigin } = await import('./browser-loopback.mjs');
+      origin = loopbackOrigin;
+      browserLoopback = await createBrowserLoopback();
+      await browserLoopback.selectCity(soloOnly ? undefined : 'fixture');
+    } else {
+      origin = externalOrigin ?? 'http://127.0.0.1:2767';
+      if (!externalOrigin) pair = await launchPair(soloOnly ? undefined : './layout.json');
+    }
+    multiplayer = new URL('/?multiplayer=1', origin).href;
+    browser ??= await chromium.launch({
+      headless: process.env.KUZMATA_HEADED !== '1',
+      executablePath: process.env.KUZMATA_CHROMIUM || undefined,
+      args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-renderer-backgrounding'],
+    });
+    if (soloOnly) {
+      await solo(browser);
+    } else {
+      const { a, b, first, second } = await simultaneous(browser);
+      const { driver, passenger, driverId, passengerId } = await sharedTesla(a, b, first, second);
+      const { late, third } = await chase(browser, driver, passenger, passengerId);
+      await collisions(driver, passenger, late, third);
+      await leaveAndRejoin(browser, driver, driverId, passenger);
+      for (const context of contexts) await context.close();
+      if (pair) {
+        await stopPair(pair);
+        pair = await launchPair();
+        await normalPursuit(browser);
+        for (const context of contexts) await context.close();
+        await stopPair(pair);
+        pair = await launchPair('./layout-traffic.json');
+        await trafficCollision(browser);
+      } else if (browserLoopback) {
+        await browserLoopback.selectCity();
+        await normalPursuit(browser);
+        for (const context of contexts) await context.close();
+        await browserLoopback.selectCity('traffic');
+        await trafficCollision(browser);
+      }
+      for (const context of contexts) await context.close();
+      await solo(browser);
+    }
+    assert.deepEqual(problems, [], 'client errors');
+    return { transport, evidence, problems };
+  } finally {
+    await writeFile(resolve(output, 'shared-city.json'), `${JSON.stringify({ transport, evidence, problems }, null, 2)}\n`);
+    for (const context of contexts) await context.close();
+    if (ownsBrowser) await browser?.close();
+    await browserLoopback?.close();
+    browserLoopback = undefined;
+    await stopPair(pair);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    await runAcceptance({ loopback: process.argv.includes('--browser-loopback'), soloOnly: process.argv.includes('--solo') });
+  } finally {
+    console.log(JSON.stringify({
+      transport: process.argv.includes('--browser-loopback') ? 'Chromium and in-process Colyseus transport' : 'Chromium over HTTP and WebSocket',
+      evidence, problems,
+    }, null, 2));
+  }
+}

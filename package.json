@@ -3,7 +3,8 @@
   "version": "0.75.0",
   "private": true,
   "scripts": {
-    "build": "node multiplayer/build.mjs"
+    "build": "node multiplayer/build.mjs",
+    "start": "node server/scripts/play.mjs"
   },
   "dependencies": {
     "@colyseus/sdk": "0.17.39"
