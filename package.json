@@ -4,7 +4,10 @@
   "private": true,
   "scripts": {
     "build": "node multiplayer/build.mjs",
-    "start": "node server/scripts/play.mjs"
+    "start": "node server/scripts/play.mjs",
+    "check": "npm run build && node server/scripts/export-city.mjs && npm --prefix server run build && npm --prefix server test && npm --prefix server run test:room",
+    "smoke": "npm --prefix server/test/e2e test -- --smoke",
+    "regression": "npm run check && npm --prefix server/test/e2e test --"
   },
   "dependencies": {
     "@colyseus/sdk": "0.17.39"

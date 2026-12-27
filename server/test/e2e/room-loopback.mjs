@@ -325,6 +325,8 @@ try {
   await server.gracefullyShutdown(false);
   await mkdir(output, { recursive: true });
   const log = `${JSON.stringify({ transport: 'in-process Colyseus SDK and room', evidence }, null, 2)}\n`;
-  await writeFile(resolve(output, pursuitOnly ? 'room-pursuit.json' : 'room-loopback.json'), log);
-  console.log(log);
+  const report = resolve(output, pursuitOnly ? 'room-pursuit.json' : 'room-loopback.json');
+  await writeFile(report, log);
+  console.log('Colyseus SDK loopback', report);
+  for (const { scenario } of evidence) console.log('  ✓', scenario);
 }

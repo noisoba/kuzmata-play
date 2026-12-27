@@ -71,6 +71,7 @@ async function hold(page, keys, duration) {
 }
 
 async function humanPress(page, key) {
+  await page.bringToFront();
   await page.keyboard.press(key);
 }
 
@@ -208,31 +209,35 @@ async function capture(pages, stem) {
 async function solo(browser) {
   const { page, context } = await pageFor(browser);
   try {
-    await load(page, origin);
+    // The prompts below are localized by the game using navigator.language.
+    await load(page, new URL('/?lang=ru', origin).href);
     await start(page);
     assert.equal(await page.locator('#hud').evaluate(hud => hud.hidden), false);
-    await until('solo Tesla exit control is active', async () => {
-      return page.locator('#interact').evaluate(button => !button.hidden && /Выйти из машины/.test(button.textContent));
-    });
+    // The opening drive already shows the HUD but ignores E until the city loads.
+    await page.locator('body[data-city="ready"]').waitFor({ timeout: 120_000 });
+    const prompt = (label, text) => until(label, () => page.locator('#interact').evaluate(
+      (button, expected) => !button.hidden && button.textContent.includes(expected), text,
+    ), 30_000);
+    await prompt('solo Tesla exit control is active', 'Выйти из машины');
     await humanPress(page, 'e');
-    await until('solo Tesla exit', async () => /Сесть в Tesla/.test(await page.locator('#interact').innerText()));
+    await prompt('solo Tesla exit', 'Сесть в Tesla');
     await hold(page, ['w'], 650);
     await hold(page, ['s'], 650);
-    await until('solo Tesla prompt after walking', async () => {
-      return page.locator('#interact').evaluate(button => !button.hidden && /Сесть в Tesla/.test(button.textContent));
-    });
+    await prompt('solo Tesla prompt after walking', 'Сесть в Tesla');
     await humanPress(page, 'e');
-    await hold(page, ['w'], 1400);
-    const speed = Number(await page.locator('#speed').innerText());
-    assert(speed >= 10, `solo Tesla speed: ${speed}`);
+    await prompt('solo Tesla boarding', 'Выйти из машины');
+    const speed = await whileHeld(page, ['w'], () => until('solo Tesla reaches 10 km/h', async () => {
+      const current = Number(await page.locator('#speed').textContent());
+      return current >= 10 && current;
+    }, 30_000));
     evidence.push({ scenario: 'solo', webgl2: true, speed });
   } finally {
     await context.close();
   }
 }
 
-async function simultaneous(browser) {
-  const [a, b] = await Promise.all([pageFor(browser, 75), pageFor(browser, 75)]);
+async function simultaneous(browser, delay = 75) {
+  const [a, b] = await Promise.all([pageFor(browser, delay), pageFor(browser, delay)]);
   await Promise.all([load(a.page, multiplayer), load(b.page, multiplayer)]);
   await Promise.all([
     a.page.locator('input[name="playerName"]').fill('Игрок_1'),
@@ -270,16 +275,21 @@ async function sharedTesla(a, b, first, second) {
   const passengerId = driver === a ? second.id : first.id;
   const passengerView = await state(passenger.page);
   if (at(passengerView).seat !== 'passenger') await humanPress(passenger.page, 'Shift+e');
+  await driveTesla(driver, passenger, driverId, passengerId);
+  return { driver, passenger, driverId, passengerId };
+}
+
+async function driveTesla(driver, passenger, driverId, passengerId) {
   const ready = await waitState(driver.page, 'Tesla driver and passenger', data => {
-    const car = ride(data, 'tesla-1');
-    return car.driver === driverId && car.passenger === passengerId;
+    const car = data.render.vehicles['tesla-1'];
+    return car?.driver === driverId && car.passenger === passengerId;
   });
   const start = ride(ready, 'tesla-1');
   try {
     await whileHeld(driver.page, ['w'], () => waitState(driver.page, 'Tesla accelerates with both seats occupied', data => {
       const car = ride(data, 'tesla-1');
       return near(car, start) > 2.25 && car.driver === driverId && car.passenger === passengerId;
-    }, 5000));
+    }));
   } catch (error) {
     const data = await state(driver.page);
     throw new Error(`${error.message}: ${JSON.stringify({ start, current: ride(data, 'tesla-1') })}`, { cause: error });
@@ -287,13 +297,15 @@ async function sharedTesla(a, b, first, second) {
   await stopCar(driver.page, 'tesla-1');
   const travelled = await waitState(passenger.page, 'both seats travel in one Tesla', data => {
     const car = ride(data, 'tesla-1');
-    return near(car, start) > 2 && car.driver === driverId && car.passenger === passengerId &&
+    return near(car, start) > 2 && Math.abs(car.speed) < 1.8 && car.driver === driverId && car.passenger === passengerId &&
       near(at(data, driverId), car) < 3 && near(at(data, passengerId), car) < 3;
   });
   await humanPress(passenger.page, 'e');
-  await waitState(driver.page, 'passenger exited', data => !at(data, passengerId).vehicleId && !ride(data, 'tesla-1').passenger);
+  await Promise.all([driver, passenger].map(({ page }) => waitState(page, 'passenger exited, driver stays', data => {
+    const car = ride(data, 'tesla-1');
+    return car.driver === driverId && !car.passenger && !at(data, passengerId).vehicleId;
+  })));
   evidence.push({ scenario: 'shared Tesla', tesla: 'tesla-1', driverId, passengerId, distance: near(ride(travelled, 'tesla-1'), start) });
-  return { driver, passenger, driverId, passengerId };
 }
 
 async function chase(browser, driver, passenger, passengerId) {
@@ -435,16 +447,21 @@ async function trafficCollision(browser) {
   evidence.push({ scenario: 'traffic collision', event: hit, displacement, settled: sharedTraffic });
 }
 
-async function normalPursuit(browser) {
-  const { a, b, first, second } = await simultaneous(browser);
+async function normalTesla(browser, delay) {
+  const { a, b, first, second } = await simultaneous(browser, delay);
   await walkTo(a.page, ride(first, 'tesla-1'));
   await humanPress(a.page, 'e');
   await waitState(b.page, 'normal Tesla driver', data => ride(data, 'tesla-1').driver === first.id);
   await walkTo(b.page, ride(second, 'tesla-1'));
   await humanPress(b.page, 'Shift+e');
   await waitState(b.page, 'normal Tesla passenger', data => at(data).seat === 'passenger');
-  await humanPress(b.page, 'e');
-  const dismounted = await waitState(b.page, 'normal passenger exits', data => !at(data).vehicleId);
+  await driveTesla(a, b, first.id, second.id);
+  return { a, b, second };
+}
+
+async function normalPursuit(browser) {
+  const { a, b, second } = await normalTesla(browser);
+  const dismounted = await state(b.page);
   await walkTo(b.page, ride(dismounted, 'moped-1'), 1.8);
   await humanPress(b.page, 'e');
   await waitState(b.page, 'normal moped theft', data => at(data).vehicleId === 'moped-1' && at(data).wanted > 0);
@@ -497,8 +514,10 @@ async function stopPair(city) {
   await exited;
 }
 
-export async function runAcceptance({ browser, loopback = false, soloOnly = false, artifacts } = {}) {
+export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, artifacts } = {}) {
   const externalOrigin = process.env.KUZMATA_ORIGIN;
+  assert(!(smoke && soloOnly), 'Choose either --smoke or --solo');
+  const normalLayout = soloOnly || smoke;
   const transport = loopback ? 'Chromium and in-process Colyseus transport' : 'Chromium over HTTP and WebSocket';
   assert(!(loopback && externalOrigin), 'KUZMATA_ORIGIN and --browser-loopback are mutually exclusive');
   output = resolve(artifacts ?? process.env.KUZMATA_ARTIFACTS ?? 'artifacts');
@@ -513,19 +532,23 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
       const { createBrowserLoopback, loopbackOrigin } = await import('./browser-loopback.mjs');
       origin = loopbackOrigin;
       browserLoopback = await createBrowserLoopback();
-      await browserLoopback.selectCity(soloOnly ? undefined : 'fixture');
+      await browserLoopback.selectCity(normalLayout ? undefined : 'fixture');
     } else {
       origin = externalOrigin ?? 'http://127.0.0.1:2767';
-      if (!externalOrigin) pair = await launchPair(soloOnly ? undefined : './layout.json');
+      if (!externalOrigin) pair = await launchPair(normalLayout ? undefined : './layout.json');
     }
     multiplayer = new URL('/?multiplayer=1', origin).href;
     browser ??= await chromium.launch({
       headless: process.env.KUZMATA_HEADED !== '1',
       executablePath: process.env.KUZMATA_CHROMIUM || undefined,
-      args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-renderer-backgrounding'],
+      args: [
+        '--disable-renderer-backgrounding',
+        ...(process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']),
+      ],
     });
-    if (soloOnly) {
+    if (normalLayout) {
       await solo(browser);
+      if (smoke) await normalTesla(browser, 0);
     } else {
       const { a, b, first, second } = await simultaneous(browser);
       const { driver, passenger, driverId, passengerId } = await sharedTesla(a, b, first, second);
@@ -553,6 +576,10 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
     }
     assert.deepEqual(problems, [], 'client errors');
     return { transport, evidence, problems };
+  } catch (error) {
+    problems.push(error.message);
+    await capture([...contexts].flatMap(context => context.pages()), 'failure').catch(() => {});
+    throw error;
   } finally {
     await writeFile(resolve(output, 'shared-city.json'), `${JSON.stringify({ transport, evidence, problems }, null, 2)}\n`);
     for (const context of contexts) await context.close();
@@ -565,11 +592,14 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    await runAcceptance({ loopback: process.argv.includes('--browser-loopback'), soloOnly: process.argv.includes('--solo') });
+    await runAcceptance({
+      loopback: process.argv.includes('--browser-loopback'),
+      soloOnly: process.argv.includes('--solo'),
+      smoke: process.argv.includes('--smoke'),
+    });
   } finally {
-    console.log(JSON.stringify({
-      transport: process.argv.includes('--browser-loopback') ? 'Chromium and in-process Colyseus transport' : 'Chromium over HTTP and WebSocket',
-      evidence, problems,
-    }, null, 2));
+    if (output) console.log('Chromium', process.argv.includes('--browser-loopback') ? 'loopback' : 'HTTP/WS', resolve(output, 'shared-city.json'));
+    for (const { scenario } of evidence) console.log('  ✓', scenario);
+    for (const problem of problems) console.error('  ✗', problem);
   }
 }

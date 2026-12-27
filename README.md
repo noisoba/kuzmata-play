@@ -6,6 +6,8 @@ Run `npm start` from the repository root with Node.js 24 or later. This installs
 
 Use `npm start -- --no-install` when dependencies are already installed. Standalone server commands and multiplayer tests are documented in [server/README.md](server/README.md).
 
+For local checks, see [regression.md](regression.md) for setup, smoke tests and manual scenarios. [AGENTS.md](AGENTS.md) maps game mechanics to the client and server code.
+
 To build the static client separately, run `npm ci` and then `npm run build`. The command writes `dist/`. The multiplayer page is `/?multiplayer=1`. Its default backend is the page origin. For a separate backend origin, add `&server=http%3A%2F%2F127.0.0.1%3A2567`.
 
 - Choose a name and Kuzma’s hat and jacket colors on the shared-city start screen. The game remembers them in this browser and sends them to the room.

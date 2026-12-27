@@ -10,7 +10,8 @@
     "build": "tsc --noEmit",
     "prestart": "node scripts/export-city.mjs --if-missing",
     "start": "node src/server.ts",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "test:room": "node test/e2e/room-loopback.mjs && node test/e2e/room-loopback.mjs --pursuit"
   },
   "dependencies": {
     "@colyseus/core": "0.17.42",
