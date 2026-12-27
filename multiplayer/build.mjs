@@ -79,8 +79,9 @@ html = replaceOnce(html, "</div>\n      </div>\n      <div class=\"hero-location
   '<a id="shared-city-mode" class="secondary" href="?multiplayer=1">Общий город</a></div>\n      </div>\n      <div class="hero-location">');
 html = replaceOnce(html, '<div class="intro-buttons">', `<fieldset id="shared-city-outfit" hidden>
           <legend>Одежда Кузьмы</legend>
-          <label>Кепка <input type="color" name="capColor" value="#efba04"></label>
-          <label>Куртка <input type="color" name="jacketColor" value="#285f9e"></label>
+          <button type="button" data-outfit="capColor" aria-expanded="false" aria-controls="outfit-palette">Кепка <span aria-hidden="true"></span></button>
+          <button type="button" data-outfit="jacketColor" aria-expanded="false" aria-controls="outfit-palette">Куртка <span aria-hidden="true"></span></button>
+          <div id="outfit-palette" role="radiogroup" hidden></div>
         </fieldset>
         <div class="intro-buttons">`);
 html = replaceOnce(html, '<div id="world"></div>',  `<div id="world"></div>

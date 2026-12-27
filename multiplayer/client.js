@@ -1,4 +1,4 @@
-import { readOutfit } from "./shared-city-outfit.js";
+import { outfitPalette, readOutfit } from "./shared-city-outfit.js";
 
 const outfitKey = "kuzmata.sharedCity.outfit";
 function savedOutfit() {
@@ -46,22 +46,7 @@ class SharedCity {
 
   constructor() {
     this.outfit = savedOutfit();
-    const wardrobe = document.querySelector("#shared-city-outfit");
-    wardrobe.hidden = false;
-    for (const picker of wardrobe.querySelectorAll("input")) {
-      picker.value = this.outfit[picker.name];
-      picker.addEventListener("input", () => {
-        this.outfit = readOutfit({ ...this.outfit, [picker.name]: picker.value });
-      });
-      picker.addEventListener("change", () => {
-        try {
-          localStorage.setItem(outfitKey, JSON.stringify(this.outfit));
-        } catch {
-          // The selection still applies when storage is disabled.
-        }
-        this.send("outfit", this.outfit);
-      });
-    }
+    this.setupWardrobe();
     this.status = document.querySelector("#shared-city-status");
     this.retry = document.querySelector("#shared-city-retry");
     this.retry.onclick = () => this.connect();
@@ -81,6 +66,77 @@ class SharedCity {
         vehicles: Object.fromEntries([...city.vehicles].map(([id, value]) => [id, { ...value }])),
       }),
     });
+  }
+
+  setupWardrobe() {
+    const wardrobe = document.querySelector("#shared-city-outfit");
+    const palette = wardrobe.querySelector("#outfit-palette");
+    const buttons = [...wardrobe.querySelectorAll("[data-outfit]")];
+    let activeButton;
+
+    for (const [family, colors] of outfitPalette) {
+      for (const [index, color] of colors.entries()) {
+        const label = document.createElement("label");
+        const swatch = document.createElement("input");
+        const square = document.createElement("span");
+        swatch.type = "radio";
+        swatch.name = "outfit-swatch";
+        swatch.value = color;
+        swatch.setAttribute("aria-label", `${family}, оттенок ${index + 1}`);
+        square.style.backgroundColor = color;
+        label.append(swatch, square);
+        palette.append(label);
+      }
+    }
+
+    function closePalette(restoreFocus = false) {
+      if (!activeButton) return;
+      activeButton.setAttribute("aria-expanded", "false");
+      palette.hidden = true;
+      if (restoreFocus) activeButton.focus();
+      activeButton = undefined;
+    }
+
+    for (const button of buttons) {
+      button.querySelector("span").style.backgroundColor = this.outfit[button.dataset.outfit];
+      button.addEventListener("click", () => {
+        if (activeButton === button) {
+          closePalette();
+          return;
+        }
+        closePalette();
+        activeButton = button;
+        button.setAttribute("aria-expanded", "true");
+        palette.setAttribute("aria-label", button.textContent.trim());
+        const current = this.outfit[button.dataset.outfit];
+        for (const swatch of palette.querySelectorAll("input")) swatch.checked = swatch.value === current;
+        palette.hidden = false;
+        const focus = palette.querySelector(":checked") ?? palette.querySelector("input");
+        focus.focus({ preventScroll: true });
+      });
+    }
+
+    palette.addEventListener("change", ({ target }) => {
+      if (!activeButton) return;
+      this.outfit = { ...this.outfit, [activeButton.dataset.outfit]: target.value };
+      activeButton.querySelector("span").style.backgroundColor = target.value;
+      try {
+        localStorage.setItem(outfitKey, JSON.stringify(this.outfit));
+      } catch {
+        // The selection still applies when storage is disabled.
+      }
+      this.send("outfit", this.outfit);
+    });
+    wardrobe.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !activeButton) return;
+      event.stopPropagation();
+      closePalette(true);
+    });
+    document.addEventListener("pointerdown", event => {
+      if (!wardrobe.contains(event.target)) closePalette();
+    });
+    document.getElementById("start").addEventListener("click", () => closePalette());
+    wardrobe.hidden = false;
   }
 
   attach(sim, { groundAt, groundPose, clearActions }) {
