@@ -1,82 +1,101 @@
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const destination = resolve(process.argv[2] ?? resolve(project, "dist"));
 if (destination === resolve(project)) throw new Error("Specify an output directory outside the game assets.");
-const gameAssets = [
-  "assets",
-  "audio",
-  "models",
-  "textures",
-  "credits.txt",
-  "favicon.svg",
-  "manifest.webmanifest",
-];
-const entry = "assets/index-BA7cR31z.js";
-const renderer = "assets/render-DQlSfUJf.js";
+const gameAssets = ["assets", "audio", "models", "textures", "credits.txt", "favicon.svg", "manifest.webmanifest"];
+const entry = "assets/main-CL5HnG-Q.js";
+const renderer = "assets/render-BbNimlkv.js";
 const sdkDirectory = "node_modules/@colyseus/sdk/dist";
 
 function replaceOnce(source, marker, replacement) {
   const offset = source.indexOf(marker);
   if (offset < 0 || source.indexOf(marker, offset + marker.length) >= 0) {
-    throw new Error(`The KuzmaTA 0.5 build hook is missing or ambiguous: ${marker}`);
+    throw new Error(`The KuzmaTA 0.75 build hook is missing or ambiguous: ${marker}`);
   }
   return source.slice(0, offset) + replacement + source.slice(offset + marker.length);
 }
 
 async function verifiedAsset(path, sha256) {
-  const source = await readFile(resolve(project, path), "utf8");
-  if (createHash("sha256").update(source).digest("hex") !== sha256) {
+  const file = await readFile(resolve(project, path));
+  if (createHash("sha256").update(file).digest("hex") !== sha256) {
     throw new Error(`The base game changed: ${path}. Recheck the multiplayer hooks for this version.`);
   }
-  return source;
+  return file.toString("utf8");
 }
 
-const entrySource = await verifiedAsset(entry, "9009755cca8efb918b573bd4da738af221653915df5a46ea2bb101088e7222f1");
-const renderSource = await verifiedAsset(renderer, "df1b6e6f3a6198818929bb94b59b0127381db02eb0fddf4a97972bc313929bcb");
+const [entrySource, renderSource, audioFiles] = await Promise.all([
+  verifiedAsset(entry, "cc84d32fc211061671e4927eba6aad71d443f6c9adc9ec50e5afeddb79dfbe9b"),
+  verifiedAsset(renderer, "0aa0912b3ba2052608d05f62e9066ad6dd4152d17f188d082664c1612a1db9aa"),
+  readdir(resolve(project, "audio")),
+  verifiedAsset("assets/index-CkcavZbO.js", "a1ee525b77a4cf4938c6e9600575543a4bb8e7791864a74c9ee9fe876fc4031e"),
+  verifiedAsset("assets/simulation-3mzWs_T5.js", "cdf924e2d0a32239951c6367fa66b11ffc750941fe9b027b7a00253f8fdc1ae3"),
+]);
 
 const entryHooks = [
-  // Reuse the game's interaction handler for touch and keyboard.
-  ["function Pt(){if(!B.active())return;", "function Pt(ride){if(!B.active())return;if(sharedCity){sharedCity.interact(ride===true);return;}"],
+  // Reuse the same action for keyboard and touch, with an explicit passenger choice on desktop.
+  ["function T0(){if(!C1.active())return;", "function T0(ride){if(!C1.active())return;if(sharedCity){sharedCity.interact(ride===true);return;}"],
   ["this.command(n.code)", "this.command(n.code,n.shiftKey)"],
-  ["B.command=e=>{", "B.command=(e,shift)=>{"],
-  ['e===`KeyE`&&Pt()', 'e===`KeyE`&&Pt(shift)'],
+  ["C1.command=e=>{", "C1.command=(e,shift)=>{"],
+  ["e===`KeyE`&&T0()", "e===`KeyE`&&T0(shift)"],
+  ["function b0(){u0(", "function b0(){if(sharedCity){u0(e(`ПАМЯТКА`),sharedCityHelp());Q(`continue`).onclick=()=>u1.close();Q(`show-touch`).onclick=()=>{C1.showTouchControls(),u1.close()};return;}u0("],
+  ["function C0(){let t=x0()", "function C0(){if(sharedCity){u0(e(`ТБИЛИСИ`),sharedCity.mapPanel());sharedCity.drawOverview(Q(`city-overview`),A,Oe);return;}let t=x0()"],
+  ["function u0(e,t,n=!1){t0()", "function u0(e,t,n=!1){sharedCity?.stop();t0()"],
+  ["document.hidden?(S1.setActive(!1),C1.reset()", "document.hidden?(sharedCity?.stop(),S1.setActive(!1),C1.reset()"],
 
-  ['function jt(){X(', 'function jt(){if(sharedCity){X(`ПАМЯТКА`,sharedCityHelp(Tt,Z));F(`continue`).onclick=()=>R.close();F(`show-touch`).onclick=()=>{B.showTouchControls(),R.close()};return;}X('],
+  // Wait for the full scene in multiplayer and let the room own simulation.
+  ["a1.disabled=!1;let[n,a]=await Promise.all", "a1.disabled=!!sharedCity;let[n,a]=await Promise.all"],
+  ["import(`./simulation-3mzWs_T5.js`).then(e=>e.t)", "import(`./simulation-3mzWs_T5.js`).then(e=>[e.Simulation,e.i])"],
+  ["async([{Simulation:e},{default:n}])=>(await n.init(),new e(c0,!t))",
+    "async([[e,vehicleDimensions],{default:n}])=>{await n.init();const sim=new e(c0,!t);sharedCity?.attach(sim,{vehicleDimensions,groundAt:(x,z)=>Ot({x,z}),groundPose:Le,clearActions:()=>C1.clearActions(!0)});return sim;}"],
+  ["A1.start(j1?.stats??$.stats),S1.unlock()", "!sharedCity&&A1.start(j1?.stats??$.stats),S1.unlock()"],
+  ["C1.reset(),z1?.quest?", "C1.reset(),sharedCity?.connect(),sharedCity?void 0:z1?.quest?"],
+  ["let n=R1>=L1;if(n){", "let n=R1>=L1;if(sharedCity){sharedCity.frame(t,C1.active(),()=>C1.read());}else if(n){"],
+  ["A0=M1.canHitPedestrian($),N0()", "A0=!sharedCity&&M1.canHitPedestrian($),N0()"],
+  ["e.button===0&&C1.active()&&(i($.attackWeapon)", "e.button===0&&!sharedCity&&C1.active()&&(i($.attackWeapon)"],
+  ["var A1=F_(O1.best,t)", "var A1=F_(O1.best,t||!!sharedCity)"],
 
-  // Attach network state before the view starts drawing the same city.
-  ["H=new t(wt);", "H=new t(wt);sharedCity?.attach(H,{groundAt:(x,z)=>Pe({x,z}),groundPose:de,clearActions:()=>B.clearActions(!0)});"],
-  ["B.reset(),pt||Ct(", "B.reset(),sharedCity?.connect(),sharedCity||pt||Ct("],
-  ['H.wanted&&(e.strokeStyle=', '!sharedCity&&H.wanted&&(e.strokeStyle='],
-  ['for(let[n,a]of re.entries())', 'sharedCity?.drawMap(e,r,i);if(!sharedCity)for(let[n,a]of re.entries())'],
-  ['e.fillStyle=`#ce9aff`,e.save()', '!sharedCity&&(e.fillStyle=`#ce9aff`,e.save()'],
-  ["e.fillRect(-3.5,-3.5,7,7),e.restore(),e.translate(76,76)", "e.fillRect(-3.5,-3.5,7,7),e.restore()),e.translate(76,76)"],
-  ["W=0),U&&G>=W", "W=0),!sharedCity&&U&&G>=W"],
-  ["roll:!1})}}z.tick", "roll:!1})}}sharedCity?.frame(t,B.active(),()=>B.read());z.tick"],
-  ["document.hidden&&(z.setActive(!1),B.reset(),U&&!R.open&&Q())",
-    "document.hidden&&(sharedCity?.stop(),z.setActive(!1),B.reset(),!sharedCity&&U&&!R.open&&Q())"],
+  // Keep the new road map and patrol display, using network positions for the playable vehicles and players.
+  ["for(let[i,s]of Ee.entries())", "sharedCity?.drawMap(t,a,o);if(!sharedCity)for(let[i,s]of Ee.entries())"],
+  ["let s=z1?.target??e.target,c=a(s.x)", "if(!sharedCity){let s=z1?.target??e.target,c=a(s.x)"],
+  ["t.fillRect(-3.5,-3.5,7,7),t.restore(),t.translate(76,76)", "t.fillRect(-3.5,-3.5,7,7),t.restore();}t.translate(76,76)"],
+  ["e.wanted?65/e.chaseRadius:1.05", "!sharedCity&&e.wanted?65/e.chaseRadius:1.05"],
+  ["t.stroke()),e.wanted){", "t.stroke()),!sharedCity&&e.wanted){"],
+
+  // A static checkout can have only the local portion of the game's audio library.
+  ["}],R_=class{ctx;output;remaining", "}].filter(e=>availableAudio.has(e.file+`.mp3`)),R_=class{ctx;output;remaining"],
+  ["let e=this.remaining.filter(e=>e!==this.last)", "let e=this.remaining.length>1?this.remaining.filter(e=>e!==this.last):this.remaining"],
+  ["this.scope===`game`&&(this.radio=new R_", "this.scope===`game`&&L_.length>0&&(this.radio=new R_"],
+  ["let t=j1||B_($);j1&&P0(j1)", "let t=L_.length>0&&(j1||B_($));j1&&P0(j1)"],
+  ["async load(e,t,n){try{let r=await fetch(`./audio/`+t", "async load(e,t,n){if(!availableAudio.has(t.split(`?`)[0]))return;try{let r=await fetch(`./audio/`+t"],
+  ["e.barIndex===null&&e.wanted>0&&e.patrols.forEach", "e.barIndex===null&&(e.sharedCity||e.wanted>0)&&e.patrols.forEach"],
 ];
 
 const rendererHooks = [
-  ["function Gg(e){", "function Gg(e){if(e.kind===`moped`)return buildMoped(e,{Group:yr,Mesh:X,Material:Z,Box:go,Cylinder:vo});"],
-  ["function fg(e,t,n,r){", "function fg(e,t,n,r,remote){"],
-  ["n&&(t.material=Array.isArray(t.material)?t.material.map(e=>e.clone()):t.material.clone())", "(n||remote)&&(t.material=Array.isArray(t.material)?t.material.map(e=>e.clone()):t.material.clone())"],
-  ["u=n?void 0:l(tp(e))", "u=n||remote?void 0:l(tp(e))"],
-  ["i.color.setHex(0xc78a04),i.side=0;", "i.color.setHex(0xc78a04),i.side=0,n.name=`kuzma-cap-cloth`,r.name=`kuzma-cap-stitch`,i.name=`kuzma-cap-underside`;"],
-  ["this.human=fg(t.scene,t.animations,void 0,o)", "this.buildSharedAvatar=()=>fg(tp(this.sharedCityRig),t.animations,void 0,o,!0),this.sharedCityRig=tp(t.scene),this.human=fg(t.scene,t.animations,void 0,o)"],
-  ["this.skyDome.position.copy(this.camera.position),this.renderer.render(this.scene,this.camera)",
-    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(i?this.stageHero:this.hero,e.sharedCity.outfit),!i&&(this.marker.visible=!1,updateSharedCityActors(this,e.sharedCity,t,{Sprite:Ki,SpriteMaterial:Mi,makeTexture:dm}))),this.renderer.render(this.scene,this.camera)"],
-  ["let c=s?n:r;", "let c=s?(e.sharedCitySeat===`passenger`?ne(n,.55,.18):n):r;"],
-  ["r<2,n,o.importedWheels?t:t.children[0]", "r<(o.rearWheel??2),n,o.importedWheels?t:t.children[0]"],
+  // Native 0.75 Kuzma model, winter hat, and quilted jacket for each player.
+  ["function wd(e,t,n,r){", "function wd(e,t,n,r,sharedAvatar=false){"],
+  ["g=n?void 0:h(Ti(i))", "g=n||sharedAvatar?void 0:h(Ti(i))"],
+  ["this.makePoolHero=()=>wd(n.scene,n.animations,void 0,d)", "this.buildSharedAvatar=()=>wd(n.scene,n.animations,void 0,d,!0),this.makePoolHero=()=>wd(n.scene,n.animations,void 0,d)"],
+  ["t.onBeforeCompile=e=>{e.vertexShader=`attribute vec3 panel; varying vec3 coat;",
+    "t.onBeforeCompile=e=>{e.uniforms.cityJacket=t.userData.cityJacket??={value:t.color.clone()};e.uniforms.cityJacketMix=t.userData.cityJacketMix??={value:0};e.vertexShader=`attribute vec3 panel; varying vec3 coat;"],
+  ["e.fragmentShader=`varying vec3 coat;", "e.fragmentShader=`varying vec3 coat;\nuniform vec3 cityJacket;uniform float cityJacketMix;"],
+  ["vec3(.045,.224,.54),blue", "mix(vec3(.045,.224,.54),cityJacket,cityJacketMix),blue"],
+  ["this.garageCarTemplate.visible=n,this.car.visible=!n&&!l;", "this.pickup.truck.visible=!e.sharedCity,this.garageCarTemplate.visible=n,this.car.visible=!n&&!l;"],
+  ["this.pedestrians.update(e,t,n||l,this.camera)", "this.pedestrians.update(e,t,n||l||!!e.sharedCity,this.camera)"],
+  ["i.group.visible=!n&&(t?r===0:!e.ownedPortals.has(r))", "i.group.visible=!e.sharedCity&&!n&&(t?r===0:!e.ownedPortals.has(r))"],
+  ["this.marker.visible=!t&&!n&&", "this.marker.visible=!e.sharedCity&&!t&&!n&&"],
+  ["let m=f?n:i;if(this.stageLight.position", "let m=f?(e.sharedCitySeat===`passenger`?K(n,.55,.18):n):i;if(this.stageLight.position"],
+  ["this.skyDome.position.copy(this.camera.position),!this.sun.castShadow",
+    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(n?this.stageHero:this.hero,e.sharedCity.outfit),!n&&updateSharedCityActors(this,e.sharedCity,t,{...sharedNameRendering,mopedModel:this.claimedTraffic.get(e.vehicles[1])?.model.root,placeMopedRider:Df})),!this.sun.castShadow"],
 ];
 
 let html = await readFile(resolve(project, "index.html"), "utf8");
 html = replaceOnce(html, "</head>", '  <link rel="stylesheet" href="./assets/shared-city.css">\n</head>');
-html = replaceOnce(html, "</div>\n      </div>\n      <div class=\"hero-location\">",
-  '<a id="shared-city-mode" class="secondary" href="?multiplayer=1">Общий город</a></div>\n      </div>\n      <div class="hero-location">');
+html = replaceOnce(html, '<button id="graphics" class="secondary" type="button" aria-haspopup="dialog" disabled>Графика</button>',
+  '<button id="graphics" class="secondary" type="button" aria-haspopup="dialog" disabled>Графика</button>\n          <a id="shared-city-mode" class="secondary" href="?multiplayer=1">Общий город</a>');
 html = replaceOnce(html, '<div class="intro-buttons">', `<label id="shared-city-player-name" hidden>
           <span>Имя игрока</span>
           <input type="text" name="playerName" placeholder="Кузьма" autocomplete="off" autocapitalize="off" spellcheck="false"
@@ -84,7 +103,7 @@ html = replaceOnce(html, '<div class="intro-buttons">', `<label id="shared-city-
         </label>
         <fieldset id="shared-city-outfit" hidden>
           <legend>Одежда Кузьмы</legend>
-          <button type="button" data-outfit="capColor" aria-expanded="false" aria-controls="outfit-palette">Кепка <span aria-hidden="true"></span></button>
+          <button type="button" data-outfit="capColor" aria-expanded="false" aria-controls="outfit-palette">Шапка <span aria-hidden="true"></span></button>
           <button type="button" data-outfit="jacketColor" aria-expanded="false" aria-controls="outfit-palette">Куртка <span aria-hidden="true"></span></button>
           <div id="outfit-palette" role="radiogroup" hidden></div>
         </fieldset>
@@ -98,11 +117,13 @@ html = replaceOnce(html, '<div id="world"></div>',  `<div id="world"></div>
 
 const patchedEntry = entryHooks.reduce(
   (source, [marker, replacement]) => replaceOnce(source, marker, replacement),
-  'import {createSharedCity,sharedCityHelp} from "./shared-city-client.js";\nconst sharedCity=createSharedCity();\n' + entrySource,
+  'import {createSharedCity,sharedCityHelp} from "./shared-city-client.js";\n' +
+  `const sharedCity=createSharedCity();\nconst availableAudio=new Set(${JSON.stringify(audioFiles.sort())});\n` + entrySource,
 );
 const patchedRenderer = rendererHooks.reduce(
   (source, [marker, replacement]) => replaceOnce(source, marker, replacement),
-  'import {applyKuzmaOutfit,buildMoped,updateSharedCityActors} from "./shared-city-scene.js";\n' + renderSource,
+  'import {applyKuzmaOutfit,updateSharedCityActors} from "./shared-city-scene.js";\n' +
+  'const sharedNameRendering={Sprite:ct,SpriteMaterial:ne,makeTexture:k};\n' + renderSource,
 );
 
 await mkdir(destination, { recursive: true });
@@ -119,4 +140,4 @@ await Promise.all([
   copyFile(resolve(project, sdkDirectory, "colyseus.js.map"), resolve(destination, "assets/colyseus.js.map")),
 ]);
 
-console.log(`KuzmaTA 0.5 shared city: ${destination}`);
+console.log(`KuzmaTA 0.75 shared city: ${destination}`);

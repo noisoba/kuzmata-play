@@ -17,6 +17,8 @@ function savedOutfit() {
 }
 
 const params = new URLSearchParams(location.search);
+const protocolVersion = 2;
+const mapVersion = "202612271701";
 const vehicleNames = { tesla: "Tesla", moped: "мопед" };
 const zeroInput = { throttle: 0, steer: 0, brake: false, moveX: 0, moveZ: 0, yaw: 0 };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -25,13 +27,17 @@ const separation = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const moped = {
   kind: "moped",
   color: 0xd42834,
-  dimensions: { w: 0.39, d: 1.05, h: 1.25, axle: 0.72, wheel: 0.29 },
 };
+const undamaged = Object.freeze({ total: 0, dents: { front: 0, rear: 0, left: 0, right: 0 }, wheels: 0, doors: 0 });
 
 export function createSharedCity() {
   const modeLink = document.querySelector("#shared-city-mode");
-  if (params.get("multiplayer") !== "1") return null;
-  modeLink.href = "./";
+  const playingShared = params.get("multiplayer") === "1";
+  const destination = new URL(location.href);
+  if (playingShared) destination.searchParams.delete("multiplayer");
+  else destination.searchParams.set("multiplayer", "1");
+  modeLink.href = destination.href;
+  if (!playingShared) return null;
   modeLink.textContent = "Одиночная игра";
   document.body.dataset.sharedCity = "true";
 
@@ -180,20 +186,23 @@ class SharedCity {
     wardrobe.hidden = false;
   }
 
-  attach(sim, { groundAt, groundPose, clearActions }) {
+  attach(sim, { vehicleDimensions, groundAt, groundPose, clearActions }) {
     this.sim = sim;
+    this.vehicleDimensions = vehicleDimensions;
     this.groundAt = groundAt;
     this.groundPose = groundPose;
     this.clearActions = clearActions;
     sim.sharedCity = this;
     sim.mode = "foot";
     sim.monsters = [];
-    sim.defeated = [];
     sim.portalEncounters.clear();
     sim.dormantGuards.clear();
     sim.traffic.drivers = [];
     Object.defineProperty(sim, "action", { get: () => this.action() });
-    sim.vehicles.push({ civilian: { ...moped, id: "moped-1" }, state: this.vehiclePose(sim.hero, moped) });
+    sim.vehicles.splice(1, sim.vehicles.length - 1, {
+      civilian: { ...moped, id: "moped-1", dimensions: vehicleDimensions.moped },
+      moped: true, state: this.vehiclePose(sim.hero, moped),
+    });
   }
 
   setStatus(text, canRetry = false) {
@@ -219,11 +228,17 @@ class SharedCity {
         signal: AbortSignal.timeout(6000),
       });
       if (!response.ok) throw new Error("Сервер города недоступен");
-      const { roomId } = await response.json();
+      const { roomId, protocolVersion: serverProtocol, mapVersion: serverMap } = await response.json();
       if (typeof roomId !== "string" || !roomId) throw new Error("Сервер не сообщил ID города");
+      if (serverProtocol !== protocolVersion || serverMap !== mapVersion) {
+        this.setStatus("Версия города на сервере отличается. Обнови клиент или выбери другой сервер.", true);
+        return;
+      }
       await import("./shared-city-sdk.js");
       const client = new globalThis.Colyseus.Client(endpoint.href);
-      const room = await client.joinById(roomId, { ...this.outfit, playerName: this.playerName });
+      const room = await client.joinById(roomId, {
+        ...this.outfit, playerName: this.playerName, protocolVersion, mapVersion,
+      });
       room.reconnection.enabled = false;
       this.room = room;
       this.lastPacket = performance.now();
@@ -270,9 +285,7 @@ class SharedCity {
         const players = { ...previous.players, ...state.players };
         for (const id of state.removedPlayers ?? []) delete players[id];
         this.snapshot = {
-          roomId: state.roomId,
-          tick: state.tick,
-          players,
+          roomId: state.roomId, tick: state.tick, cityTime: state.cityTime, players,
           vehicles: { ...previous.vehicles, ...state.vehicles },
         };
       } else {
@@ -410,7 +423,7 @@ class SharedCity {
         z: previous ? previous.z + (targetZ - previous.z) * weight : targetZ,
         yaw: previous ? previous.yaw + angleDelta(previous.yaw, yaw) * weight : yaw,
         wheel,
-        spin: ((previous?.spin ?? 0) - speed * dt / 0.34) % (2 * Math.PI),
+        spin: ((previous?.spin ?? 0) - speed * dt / (this.vehicleDimensions[record.model]?.wheel ?? 0.34)) % (2 * Math.PI),
       });
     }
   }
@@ -425,7 +438,7 @@ class SharedCity {
     const rollCos = Math.cos(roll / 2);
     const moped = profile?.kind === "moped";
     const spin = pose.spin ?? 0;
-    const spring = moped ? 0.355 : 0.28;
+    const spring = moped ? 0.293 : 0.28;
     return {
       ...pose,
       q: {
@@ -444,6 +457,7 @@ class SharedCity {
       reverseLights: (pose.speed ?? 0) < -0.15,
       drift: 0,
       slip: 0,
+      damage: undamaged,
     };
   }
 
@@ -462,8 +476,9 @@ class SharedCity {
     sim.mode = mode;
     sim.sharedCitySeat = nextSeat;
     sim.driveThrottle = this.input.throttle;
-    sim.time += dt;
-    sim.wanted = Math.min(2, Math.max(0, local.wanted || 0));
+    const cityTime = this.snapshot.cityTime + clamp((now - this.lastPacket) / 1000, 0, 0.2);
+    sim.time = this.initialPose ? Math.max(sim.time, cityTime) : cityTime;
+    sim.wanted = local.wanted;
 
     this.updatePoses(this.players, this.snapshot.players, dt, now, null);
     this.updatePoses(this.vehicles, this.snapshot.vehicles, dt, now, nextSeat !== "passenger" && local.vehicleId);
@@ -474,6 +489,7 @@ class SharedCity {
       this.initialPose = true;
     }
     Object.assign(sim.hero, player);
+    sim.walkAmount = player.moving ?? 0;
     sim.steppedHero = null;
     if (!local.vehicleId) {
       const walking = Math.hypot(this.input.moveX, this.input.moveZ) > 0.07;
@@ -493,11 +509,11 @@ class SharedCity {
         vehicle.previousPose = vehicle.state;
         if (id === local.vehicleId) sim.selectedVehicle = index;
       } else if (pose.kind === "police") {
-        patrols.push({ ...pose, active: true, unmounted: false, retiring: !pose.target });
+        patrols.push({ ...pose, active: true, unmounted: false, retiring: false, cruising: !pose.target });
       } else if (pose.kind === "traffic") {
-        const model = pose.model === "bus" || pose.model === "tesla" ? pose.model : "prius";
         traffic.push({
-          ...pose, ...this.groundPose(pose), id: Number(id.split("-").at(-1)), kind: model,
+          ...pose, ...this.groundPose(pose), id: Number(id.split("-").at(-1)), kind: pose.model,
+          dimensions: this.vehicleDimensions[pose.model],
           color: pose.color ?? 0x757c87,
           busNumber: pose.busNumber ?? "301",
           steer: pose.wheel,
@@ -525,13 +541,43 @@ class SharedCity {
     }
   }
 
+  mapPanel() {
+    return `<h2>Карта</h2><canvas id="city-overview" width="380" height="295" aria-label="Обзор улиц на карте"></canvas>
+      <a class="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>`;
+  }
+
+  drawOverview(canvas, roads, bounds) {
+    const ctx = canvas.getContext("2d");
+    const scale = Math.min((canvas.width - 30) / (bounds.right - bounds.left), (canvas.height - 25) / (bounds.bottom - bounds.top));
+    const x = value => canvas.width / 2 + (value - (bounds.left + bounds.right) / 2) * scale;
+    const z = value => canvas.height / 2 + (value - (bounds.top + bounds.bottom) / 2) * scale;
+    ctx.fillStyle = "#2b2237";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = "#77728a";
+    ctx.lineCap = "round";
+    for (const road of roads) {
+      ctx.lineWidth = Math.max(0.85, road.width * scale);
+      ctx.beginPath();
+      ctx.moveTo(x(road.a.x), z(road.a.z));
+      ctx.lineTo(x(road.b.x), z(road.b.z));
+      ctx.stroke();
+    }
+    this.drawMap(ctx, x, z);
+    if (this.local) {
+      ctx.fillStyle = "#ff95c3";
+      ctx.beginPath();
+      ctx.arc(x(this.local.x), z(this.local.z), 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   remotePlayers() {
     if (!this.room) return [];
     return [...this.players].filter(([id]) => id !== this.room.sessionId);
   }
 }
 
-export function sharedCityHelp(primaryButton, arrow) {
+export function sharedCityHelp() {
   return `<h2>Управление</h2>
     <div class="key-list">
       <div><span>Ходьба и вождение</span><kbd>W A S D</kbd> <kbd>↑ ↓ ← →</kbd></div>
@@ -542,5 +588,6 @@ export function sharedCityHelp(primaryButton, arrow) {
     </div>
     <p class="mobile-note">На телефоне используй стик и кнопку действия. Если за рулём Tesla уже кто-то сидит, кнопка «Пассажир» займёт свободное место рядом.</p>
     <p class="mobile-note">Встретьтесь у белой Tesla. Синий маркер на радаре показывает Tesla, янтарный — мопед. Сядь за руль мопеда, чтобы началась погоня. Имя игрока и цвета одежды можно выбрать на главном экране.</p>
-    ${primaryButton}Понятно ${arrow}</button><div class="panel-links"><button id="show-touch" class="secondary">Показать экранные кнопки</button></div>`;
+    <button class="primary panel-primary" id="continue" type="button">Понятно <span aria-hidden="true">↗</span></button>
+    <div class="panel-links"><button id="show-touch" class="secondary">Показать экранные кнопки</button></div>`;
 }
