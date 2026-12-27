@@ -265,6 +265,7 @@ class SharedCity {
     this.room = null;
     this.snapshot = null;
     this.input = zeroInput;
+    this.sim.cameraOrbit = null;
     this.clearActions?.();
     this.hint.hidden = true;
     this.setStatus(text, true);
@@ -494,7 +495,7 @@ class SharedCity {
     if (!local.vehicleId) {
       const walking = Math.hypot(this.input.moveX, this.input.moveZ) > 0.07;
       this.cameraIdle = walking ? 0 : this.cameraIdle + dt;
-      if (this.cameraIdle > 0.6) {
+      if (sim.cameraOrbit?.mode !== "foot" && this.cameraIdle > 0.6) {
         sim.footCameraYaw += angleDelta(sim.footCameraYaw, player.yaw) * (1 - Math.exp(-dt * 5.5));
       }
     }
@@ -581,6 +582,7 @@ export function sharedCityHelp() {
   return `<h2>Управление</h2>
     <div class="key-list">
       <div><span>Ходьба и вождение</span><kbd>W A S D</kbd> <kbd>↑ ↓ ← →</kbd></div>
+      <div><span>Камера · два пальца по тачпаду</span><kbd>C</kbd> по центру</div>
       <div><span>Тормоз и задний ход</span><kbd>S</kbd> <kbd>↓</kbd></div>
       <div><span>Сесть или выйти после остановки</span><kbd>E</kbd></div>
       <div><span>Пассажирское место в Tesla</span><kbd>Shift</kbd> + <kbd>E</kbd></div>

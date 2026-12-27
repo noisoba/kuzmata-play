@@ -8,6 +8,7 @@ To build the static client separately, run `npm ci` and then `npm run build`. Th
 
 - Choose a name and Kuzma’s hat and jacket colors on the shared-city start screen. The game remembers them in this browser and sends them to the room.
 - Walk and drive with WASD, arrows, or the touch stick. While driving, hold **S**, down, or the touch brake to slow down and then reverse.
+- Over the outdoor game view, scroll with two fingers to turn or tilt the camera on foot or in a vehicle. Press **C** to recenter.
 - Press **E** or the on-screen prompt to take the indicated seat or exit at low speed. On desktop, **Shift+E** selects the passenger seat in Tesla.
 - Meet by the garage on Javakhishvili Street. Tesla is at the spawn and the moped is about four metres farther along the street. The radar marks Tesla in blue and the moped in amber. Taking the moped as driver triggers a police response.
 

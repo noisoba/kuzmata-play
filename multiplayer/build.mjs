@@ -9,6 +9,7 @@ if (destination === resolve(project)) throw new Error("Specify an output directo
 const gameAssets = ["assets", "audio", "models", "textures", "credits.txt", "favicon.svg", "manifest.webmanifest"];
 const entry = "assets/main-CL5HnG-Q.js";
 const renderer = "assets/render-BbNimlkv.js";
+const simulation = "assets/simulation-3mzWs_T5.js";
 const sdkDirectory = "node_modules/@colyseus/sdk/dist";
 
 function replaceOnce(source, marker, replacement) {
@@ -27,12 +28,12 @@ async function verifiedAsset(path, sha256) {
   return file.toString("utf8");
 }
 
-const [entrySource, renderSource, audioFiles] = await Promise.all([
+const [entrySource, renderSource, simulationSource, audioFiles] = await Promise.all([
   verifiedAsset(entry, "cc84d32fc211061671e4927eba6aad71d443f6c9adc9ec50e5afeddb79dfbe9b"),
   verifiedAsset(renderer, "0aa0912b3ba2052608d05f62e9066ad6dd4152d17f188d082664c1612a1db9aa"),
+  verifiedAsset(simulation, "cdf924e2d0a32239951c6367fa66b11ffc750941fe9b027b7a00253f8fdc1ae3"),
   readdir(resolve(project, "audio")),
   verifiedAsset("assets/index-CkcavZbO.js", "a1ee525b77a4cf4938c6e9600575543a4bb8e7791864a74c9ee9fe876fc4031e"),
-  verifiedAsset("assets/simulation-3mzWs_T5.js", "cdf924e2d0a32239951c6367fa66b11ffc750941fe9b027b7a00253f8fdc1ae3"),
 ]);
 
 const entryHooks = [
@@ -42,6 +43,8 @@ const entryHooks = [
   ["C1.command=e=>{", "C1.command=(e,shift)=>{"],
   ["e===`KeyE`&&T0()", "e===`KeyE`&&T0(shift)"],
   ["function b0(){u0(", "function b0(){if(sharedCity){u0(e(`ПАМЯТКА`),sharedCityHelp());Q(`continue`).onclick=()=>u1.close();Q(`show-touch`).onclick=()=>{C1.showTouchControls(),u1.close()};return;}u0("],
+  ['${e(`Движение / вождение`)}</span><kbd>W A S D</kbd> <kbd>↑ ↓ ← →</kbd></div>',
+    '${e(`Движение / вождение`)}</span><kbd>W A S D</kbd> <kbd>↑ ↓ ← →</kbd></div><div><span>${document.documentElement.lang===`en`?`Camera · two-finger scroll`:`Камера · два пальца по тачпаду`}</span><kbd>C</kbd> ${document.documentElement.lang===`en`?`recenter`:`по центру`}</div>'],
   ["function C0(){let t=x0()", "function C0(){if(sharedCity){u0(e(`ТБИЛИСИ`),sharedCity.mapPanel());sharedCity.drawOverview(Q(`city-overview`),A,Oe);return;}let t=x0()"],
   ["function u0(e,t,n=!1){t0()", "function u0(e,t,n=!1){sharedCity?.stop();t0()"],
   ["document.hidden?(S1.setActive(!1),C1.reset()", "document.hidden?(sharedCity?.stop(),S1.setActive(!1),C1.reset()"],
@@ -57,6 +60,12 @@ const entryHooks = [
   ["A0=M1.canHitPedestrian($),N0()", "A0=!sharedCity&&M1.canHitPedestrian($),N0()"],
   ["e.button===0&&C1.active()&&(i($.attackWeapon)", "e.button===0&&!sharedCity&&C1.active()&&(i($.attackWeapon)"],
   ["var A1=F_(O1.best,t)", "var A1=F_(O1.best,t||!!sharedCity)"],
+
+  // Only the active outdoor scene consumes trackpad scrolling.
+  ["`KeyH`,`KeyM`,`KeyN`,`Escape`", "`KeyH`,`KeyM`,`KeyN`,`KeyC`,`Escape`"],
+  ["e===`KeyE`&&T0(shift),", "e===`KeyE`&&T0(shift),e===`KeyC`&&!j1&&$.barIndex===null&&recenterWheelCamera($),"],
+  ["if(M1.canvas.addEventListener(`pointerdown`", "if(bindWheelCamera(M1.canvas,()=>C1.active()&&!j1&&$.barIndex===null&&!$.vehicleTransition&&(!sharedCity||sharedCity.local)?$:null),M1.canvas.addEventListener(`pointerdown`"],
+  ["M1.draw($,b(r/1e3,0,.08),!1,R1,c/s)", "($.cameraOrbit&&($.cameraOrbit.mode!==$.mode||$.barIndex!==null)&&($.cameraOrbit=null),M1.draw($,b(r/1e3,0,.08),!1,R1,c/s))"],
 
   // Keep the new road map and patrol display, using network positions for the playable vehicles and players.
   ["for(let[i,s]of Ee.entries())", "sharedCity?.drawMap(t,a,o);if(!sharedCity)for(let[i,s]of Ee.entries())"],
@@ -75,6 +84,10 @@ const entryHooks = [
 ];
 
 const rendererHooks = [
+  // Reuse the game's follow camera, including vehicle smoothing and scenery avoidance.
+  ["let h=f?n.yaw:e.footCameraYaw,g=", "const orbit=!l&&e.cameraOrbit?.mode===e.mode?e.cameraOrbit:null;let h=f?n.yaw+(orbit?.yaw??0):e.footCameraYaw,g="],
+  ["if(D.y-=(l?.18:.69)*g", "if(orbit?.pitch)D.y=Math.max(o(D)+.8,D.y+Math.tan(orbit.pitch)*this.cameraDistance);if(D.y-=(l?.18:.69)*g"],
+
   // Native 0.75 Kuzma model, winter hat, and quilted jacket for each player.
   ["function wd(e,t,n,r){", "function wd(e,t,n,r,sharedAvatar=false){"],
   ["g=n?void 0:h(Ti(i))", "g=n||sharedAvatar?void 0:h(Ti(i))"],
@@ -118,6 +131,7 @@ html = replaceOnce(html, '<div id="world"></div>',  `<div id="world"></div>
 const patchedEntry = entryHooks.reduce(
   (source, [marker, replacement]) => replaceOnce(source, marker, replacement),
   'import {createSharedCity,sharedCityHelp} from "./shared-city-client.js";\n' +
+  'import {bindWheelCamera,recenterWheelCamera} from "./shared-city-camera.js";\n' +
   `const sharedCity=createSharedCity();\nconst availableAudio=new Set(${JSON.stringify(audioFiles.sort())});\n` + entrySource,
 );
 const patchedRenderer = rendererHooks.reduce(
@@ -125,6 +139,9 @@ const patchedRenderer = rendererHooks.reduce(
   'import {applyKuzmaOutfit,updateSharedCityActors} from "./shared-city-scene.js";\n' +
   'const sharedNameRendering={Sprite:ct,SpriteMaterial:ne,makeTexture:k};\n' + renderSource,
 );
+const patchedSimulation = replaceOnce(simulationSource,
+  "else if(this.barIndex===null&&(this.footCameraIdle+=t,this.footCameraIdle>.6))",
+  'else if(this.cameraOrbit?.mode!=="foot"&&this.barIndex===null&&(this.footCameraIdle+=t,this.footCameraIdle>.6))');
 
 await mkdir(destination, { recursive: true });
 await Promise.all(gameAssets.map((path) => cp(resolve(project, path), resolve(destination, path), { recursive: true })));
@@ -132,6 +149,8 @@ await Promise.all([
   writeFile(resolve(destination, "index.html"), html),
   writeFile(resolve(destination, entry), patchedEntry),
   writeFile(resolve(destination, renderer), patchedRenderer),
+  writeFile(resolve(destination, simulation), patchedSimulation),
+  copyFile(resolve(project, "multiplayer/camera.js"), resolve(destination, "assets/shared-city-camera.js")),
   copyFile(resolve(project, "multiplayer/client.js"), resolve(destination, "assets/shared-city-client.js")),
   copyFile(resolve(project, "multiplayer/outfit.js"), resolve(destination, "assets/shared-city-outfit.js")),
   copyFile(resolve(project, "multiplayer/scene.js"), resolve(destination, "assets/shared-city-scene.js")),
