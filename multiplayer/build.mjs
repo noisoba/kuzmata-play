@@ -46,7 +46,7 @@ const entryHooks = [
   ['e===\x60KeyE\x60&&Pt()', 'e===\x60KeyE\x60&&Pt(shift)'],
 
   // Attach network state before the view starts drawing the same city.
-  ["H=new t(wt);", "H=new t(wt);sharedCity?.attach(H,{groundAt:c,groundPose:de,clearActions:()=>B.clearActions(!0)});"],
+  ["H=new t(wt);", "H=new t(wt);sharedCity?.attach(H,{groundAt:(x,z)=>Pe({x,z}),groundPose:de,clearActions:()=>B.clearActions(!0)});"],
   ["B.reset(),pt||Ct(", "B.reset(),sharedCity?.connect(),sharedCity||pt||Ct("],
   ["W=0),U&&G>=W", "W=0),!sharedCity&&U&&G>=W"],
   ["roll:!1})}}z.tick", "roll:!1})}}sharedCity?.frame(t,B.active(),()=>B.read());z.tick"],
