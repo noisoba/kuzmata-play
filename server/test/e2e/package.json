@@ -1,0 +1,11 @@
+{
+  "name": "kuzmata-browser-acceptance",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node shared-city.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1"
+  }
+}
