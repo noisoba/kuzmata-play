@@ -375,6 +375,20 @@ class SharedCity {
     }
   }
 
+  drawMap(ctx, x, z) {
+    for (const pose of this.vehicles.values()) {
+      if (!vehicleNames[pose.kind]) continue;
+      ctx.fillStyle = pose.kind === "tesla" ? "#a6eeff" : "#ffd08a";
+      ctx.fillRect(x(pose.x) - 2.5, z(pose.z) - 2.5, 5, 5);
+    }
+    for (const [, player] of this.remotePlayers()) {
+      ctx.fillStyle = "#b9ed91";
+      ctx.beginPath();
+      ctx.arc(x(player.x), z(player.z), 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   remotePlayers() {
     if (!this.room) return [];
     return [...this.players].filter(([id]) => id !== this.room.sessionId);

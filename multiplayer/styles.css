@@ -24,7 +24,7 @@
   cursor: pointer;
 }
 
-[data-shared-city="true"] .hud-status,
+[data-shared-city="true"] #hud > .hud-status,
 [data-shared-city="true"] #fight-hint,
 [data-shared-city="true"] [data-input="roll"],
 [data-shared-city="true"] [data-input="hit"],

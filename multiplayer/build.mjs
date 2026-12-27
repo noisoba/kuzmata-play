@@ -43,23 +43,27 @@ const entryHooks = [
   ["function Pt(){if(!B.active())return;", "function Pt(ride){if(!B.active())return;if(sharedCity){sharedCity.interact(ride===true);return;}"],
   ["this.command(n.code)", "this.command(n.code,n.shiftKey)"],
   ["B.command=e=>{", "B.command=(e,shift)=>{"],
-  ['e===\x60KeyE\x60&&Pt()', 'e===\x60KeyE\x60&&Pt(shift)'],
+  ['e===`KeyE`&&Pt()', 'e===`KeyE`&&Pt(shift)'],
 
   // Attach network state before the view starts drawing the same city.
   ["H=new t(wt);", "H=new t(wt);sharedCity?.attach(H,{groundAt:(x,z)=>Pe({x,z}),groundPose:de,clearActions:()=>B.clearActions(!0)});"],
   ["B.reset(),pt||Ct(", "B.reset(),sharedCity?.connect(),sharedCity||pt||Ct("],
+  ['H.wanted&&(e.strokeStyle=', '!sharedCity&&H.wanted&&(e.strokeStyle='],
+  ['for(let[n,a]of re.entries())', 'sharedCity?.drawMap(e,r,i);if(!sharedCity)for(let[n,a]of re.entries())'],
+  ['e.fillStyle=`#ce9aff`,e.save()', '!sharedCity&&(e.fillStyle=`#ce9aff`,e.save()'],
+  ["e.fillRect(-3.5,-3.5,7,7),e.restore(),e.translate(76,76)", "e.fillRect(-3.5,-3.5,7,7),e.restore()),e.translate(76,76)"],
   ["W=0),U&&G>=W", "W=0),!sharedCity&&U&&G>=W"],
   ["roll:!1})}}z.tick", "roll:!1})}}sharedCity?.frame(t,B.active(),()=>B.read());z.tick"],
   ["document.hidden&&(z.setActive(!1),B.reset(),U&&!R.open&&Q())",
-    "document.hidden&&(sharedCity?.stop(),z.setActive(!1),B.reset(),U&&!R.open&&Q())"],
+    "document.hidden&&(sharedCity?.stop(),z.setActive(!1),B.reset(),!sharedCity&&U&&!R.open&&Q())"],
 ];
 
 const rendererHooks = [
-  ["function Gg(e){", "function Gg(e){if(e.kind===\x60moped\x60)return buildMoped(e,{Group:yr,Mesh:X,Material:Z,Box:go,Cylinder:vo});"],
+  ["function Gg(e){", "function Gg(e){if(e.kind===`moped`)return buildMoped(e,{Group:yr,Mesh:X,Material:Z,Box:go,Cylinder:vo});"],
   ["this.human=fg(t.scene,t.animations,void 0,o)", "this.sharedCityRig=tp(t.scene),this.sharedCityAnimations=t.animations,this.human=fg(t.scene,t.animations,void 0,o)"],
   ["this.skyDome.position.copy(this.camera.position),this.renderer.render(this.scene,this.camera)",
-    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&!i&&updateSharedCityActors(this,e.sharedCity,t,color=>fg(tp(this.sharedCityRig),this.sharedCityAnimations,{top:color,trousers:3554118,face:2})),this.renderer.render(this.scene,this.camera)"],
-  ["let c=s?n:r;", "let c=s?(e.sharedCitySeat===\x60passenger\x60?ne(n,.55,.18):n):r;"],
+    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&!i&&(this.marker.visible=!1,updateSharedCityActors(this,e.sharedCity,t,color=>fg(tp(this.sharedCityRig),this.sharedCityAnimations,{top:color,trousers:3554118,face:2}))),this.renderer.render(this.scene,this.camera)"],
+  ["let c=s?n:r;", "let c=s?(e.sharedCitySeat===`passenger`?ne(n,.55,.18):n):r;"],
   ["r<2,n,o.importedWheels?t:t.children[0]", "r<(o.rearWheel??2),n,o.importedWheels?t:t.children[0]"],
 ];
 
