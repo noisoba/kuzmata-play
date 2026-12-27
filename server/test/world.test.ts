@@ -17,12 +17,14 @@ const point = (x: number, z: number, yaw = 0): Pose => ({ x, z, yaw })
 const flat: CityMap = {
   mapVersion: MAP_VERSION,
   roads: [], buildings: [], blockers: [], trees: [], routes: [loop, loop], signals: [],
+  interiors: [], metro: [], portals: [], menu: {} as CityMap['menu'], orderSounds: {} as CityMap['orderSounds'], blackoutRecovery: 95,
   bounds: { left: -60, right: 60, top: -60, bottom: 60 },
   spawn: point(2.2, 0), teslaSpawn: point(0, 0),
   height: () => 0,
   path: (from, to) => [{ x: from.x, z: to.z }, to],
   isOnRoad: () => false,
   redSignal: () => false,
+  interiorHeight: () => 0,
 }
 
 function run(world: CityWorld, frames: number, inputs: Record<string, unknown> = {}) {
@@ -59,6 +61,57 @@ test('seat assignments are atomic, move with one Tesla and release on leave', ()
   world.action('b', 'exit')
   assert.equal(world.snapshot('same').vehicles['tesla-1'].passenger, '')
   assert.equal(world.snapshot('same').players.b.vehicleId, '')
+})
+
+test('orders are local and PhoBo awards the completed Poddon route once', async () => {
+  const map = await loadCityMap()
+  const interiors = map.interiors.map((bar, index) => index === 3 ? { ...bar, ...point(0, 0) }
+    : index === 4 ? { ...bar, ...point(10, 0) } : bar)
+  const world = new CityWorld({ ...flat, interiors, menu: map.menu, orderSounds: map.orderSounds, interiorHeight: map.interiorHeight },
+    undefined, { spawns: [{ ...interiors[3].counter, yaw: 0, interior: 3 }, point(2.2, 0)],
+      vehicles: { 'tesla-1': point(-30, -30), 'moped-1': point(-34, -30) } })
+  world.join('a')
+  world.join('b')
+  const player = (id = 'a') => world.snapshot('test').players[id]
+  function interact(type: string, index: number, extra: Record<string, unknown> = {}) {
+    world.action('a', { type, index, sceneVersion: player().sceneVersion, ...extra })
+  }
+  interact('order', 3, { key: 'pho', request: 1 })
+  assert.equal(player().order, undefined)
+  interact('order', 3, { key: 'beer', request: 1 })
+  interact('leaveBar', 3)
+  assert.equal(player().interior, 3)
+  run(world, 205)
+  assert.ok(player().intox > 21)
+  assert.equal(player('b').intox, 0)
+  interact('order', 3, { key: 'beer', request: 1 })
+  assert.equal(player().order, undefined)
+  interact('order', 3, { key: 'fish', request: 2 })
+  run(world, 255)
+  assert.ok(player().fish && player().beer)
+  run(world, 154, { a: { moveZ: -1 } })
+  assert.equal(player().interaction?.type, 'leaveBar')
+  interact('leaveBar', 3)
+  assert.equal(player().interior, null)
+  run(world, 156, { a: { moveX: 1 } })
+  assert.equal(player().interaction?.index, 4)
+  interact('bar', 4)
+  assert.equal(player().interior, 4)
+  // Sobering changes speed and heading, so center the approach after each short walk.
+  for (let frame = 0; frame < 420 && player().interaction?.type !== 'order'; frame++) {
+    const x = player().x
+    const moveX = Math.abs(x - 1560) > 0.18 ? Math.sign(1560 - x) * 0.35 : 0
+    run(world, 1, { a: { moveX, moveZ: 1 } })
+  }
+  assert.equal(player().interaction?.type, 'order')
+  interact('order', 4, { key: 'pho', request: 3 })
+  run(world, 280)
+  assert.equal(player().score, 500)
+  assert.equal(player().intox, 0)
+  assert.equal(player('b').score, 0)
+  interact('order', 4, { key: 'pho', request: 4 })
+  run(world, 280)
+  assert.equal(player().score, 500)
 })
 
 test('moped theft assigns a world patrol, remains visible to a late join and clears on disconnect', () => {
@@ -108,6 +161,67 @@ test('a patrol searches the last known spot and clears wanted after losing sight
   assert.equal(cleared.players.suspect.wanted, 0)
   assert.equal(cleared.vehicles['police-1'].target, '')
   assert.equal(cleared.vehicles['police-1'].pursuit, 'patrol')
+})
+
+test('the wanted driver is arrested by a shared officer and the observer keeps control', () => {
+  const world = new CityWorld(flat, undefined, {
+    vehicles: { 'moped-1': point(4, 0), 'police-1': point(4, 7), 'police-2': point(30, -30) },
+  })
+  world.join('a')
+  world.join('b')
+  world.action('a', { type: 'drive', vehicleId: 'moped-1' })
+  run(world, 100)
+  assert.ok(world.snapshot('test').vehicles['police-1'].officer)
+  run(world, 520, { b: { moveZ: -1 } })
+  const state = world.snapshot('test')
+  assert.equal(state.players.a.wanted, 0)
+  assert.equal(state.players.a.sceneVersion, 1)
+  assert.equal(state.players.a.vehicleId, '')
+  assert.ok(state.players.b.stats.walked > 10)
+})
+
+test('a severe collision burns the same car for both seats and each occupant can survive or respawn', () => {
+  const world = new CityWorld({ ...flat, routes: [], bounds: { ...flat.bounds, top: -100 } })
+  world.join('a')
+  world.join('b')
+  world.action('a', { type: 'drive', vehicleId: 'tesla-1' })
+  world.action('b', { type: 'ride', vehicleId: 'tesla-1' })
+  run(world, 340, { a: { throttle: 1 } })
+  const damaged = world.snapshot('test')
+  assert.equal(damaged.vehicles['tesla-1'].damage.total, 100)
+  assert.ok(damaged.vehicles['tesla-1'].damage.burningAt !== undefined)
+  world.action('b', { type: 'exit' })
+  assert.equal(world.snapshot('test').players.b.seat, '')
+  run(world, 460)
+  const result = world.snapshot('test')
+  assert.ok(result.vehicles['tesla-1'].damage.explodedAt !== undefined)
+  assert.equal(result.players.a.vehicleId, '')
+  assert.equal(result.players.a.sceneVersion, 1)
+  assert.equal(result.players.b.sceneVersion, 0)
+})
+
+test('a shared portal rewards contributors once even if an observer joins mid-fight', async () => {
+  const { combat } = await loadCityMap()
+  const world = new CityWorld({ ...flat, combat, routes: [], portals: [{ x: 0, z: -12, name: 'Test' }, { x: 28, z: 0, name: 'Next' }] },
+    undefined, { spawns: [point(0, -12), point(15, -12), point(17, -12)] })
+  world.join('a')
+  world.join('b')
+  run(world, 1)
+  const original = world.snapshot('test').portals.guards.map(guard => guard.id)
+  assert.equal(original.length, 3)
+  run(world, 35, { a: { hit: true } })
+  world.join('c')
+  assert.deepEqual(world.snapshot('test').portals.guards.map(guard => guard.id), original)
+  run(world, 600, { a: { hit: true } })
+  let state = world.snapshot('test')
+  assert.deepEqual(state.portals.owned, [0])
+  assert.equal(state.portals.task.portal, 1)
+  assert.equal(state.players.a.score, 180)
+  assert.equal(state.players.b.score, 0)
+  assert.equal(state.players.c.score, 0)
+  run(world, 90, { a: { hit: true } })
+  state = world.snapshot('test')
+  assert.equal(state.players.a.score, 180)
 })
 
 test('a red light and distinct speeding incidents increase wanted on server poses', () => {

@@ -107,7 +107,30 @@ export function updateSharedCityActors(view, city, dt, sceneTools) {
     }
     showPlayerName(avatar.player, pose.playerName, sceneTools);
     view.place(avatar.player, pose);
-    avatar.player.position.y = city.groundAt(pose.x, pose.z);
-    avatar.update(dt, 0, 1, 0, 0);
+    avatar.player.position.y = sceneTools.floorAt ? sceneTools.floorAt(pose) : pose.y;
+    const time = city.sim.time;
+    const attack = city.attackTimer(pose, time);
+    const roll = Math.max(0, pose.rollUntil - time);
+    const weapon = pose.weapon === "fists" ? undefined : pose.weapon;
+    avatar.update(dt, weapon ? 0 : attack, pose.attack?.side ?? 1, roll, 0);
+    avatar.poseWeapon(weapon, attack && pose.attack ? time - pose.attack.started : 0, false, 0);
+    const { order } = pose;
+    const progress = order ? (city.sim.time - order.startedAt) / sceneTools.menu[order.key].duration : 0;
+    avatar.poseOrder(order?.key, progress, pose.barReaction, time);
+  }
+}
+
+export function updateBarGuests(people, records) {
+  for (const state of records) {
+    const guest = people.occupants[state.id];
+    if (!guest) continue;
+    const pose = { x: state.x, z: state.z, yaw: state.yaw };
+    Object.assign(guest.position, pose);
+    guest.floor = state.floor;
+    guest.hp = state.hp;
+    if (state.hitAt !== undefined && guest.hurt?.time !== state.hitAt) {
+      guest.hurt = { time: state.hitAt, side: 1, from: pose };
+      if (!state.hp) guest.down = { time: state.hitAt, side: 1, origin: pose, tip: pose, landing: pose, full: false };
+    }
   }
 }

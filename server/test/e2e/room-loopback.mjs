@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { ErrorCode, Server, matchMaker } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { loadCityMap } from '../../src/city-map.ts';
-import { cityRoom } from '../../src/room.ts';
+import { cityRoom, PROTOCOL_VERSION } from '../../src/room.ts';
 
 // Run the actual matchmaking, SDK, room and binary codecs without binding a socket.
 // This adapter covers room behavior. shared-city.mjs covers the real network and rendering.
@@ -17,7 +17,7 @@ const server = new Server({ transport, greet: false, gracefullyShutdown: false }
 const pursuitOnly = process.argv.includes('--pursuit');
 const placement = pursuitOnly ? undefined : JSON.parse(await readFile(new URL('./layout.json', import.meta.url), 'utf8'));
 const map = await loadCityMap();
-const version = { protocolVersion: 2, mapVersion: map.mapVersion };
+const version = { protocolVersion: PROTOCOL_VERSION, mapVersion: map.mapVersion };
 const output = resolve(process.env.KUZMATA_ARTIFACTS ?? 'test/e2e/artifacts');
 const connections = new Set();
 const latency = 75;
@@ -272,6 +272,11 @@ try {
       snapshot: initiator.state, effect: initiator.effect, sessionIds: [initiator.id, witness.id],
     }));
     await stop(passenger, 'moped-1');
+    // Exercise the wall while the suspect still has the moped. The officer can
+    // arrest the stationary rider during the separate pedestrian and traffic checks.
+    assert.equal(player(passenger).vehicleId, 'moped-1');
+    await inputFor(passenger, { throttle: -1 }, 3650);
+    await impact(passenger, driver, 'moped hits city wall', e => e.obstacle === 'wall' && e.vehicles.includes('moped-1'));
     const standing = offset(car(driver), 0, 5.5);
     await walk(c, offset(car(driver), 2.2, 5.5));
     await walk(c, standing, 0.35);
@@ -295,9 +300,6 @@ try {
       distance(car(driver), first) < 4.9 && Math.abs(first.speed) < 0.45;
     });
     evidence.push({ scenario: 'civil traffic retained displaced pose', before: originalTraffic, after: car(driver, 'traffic-1') });
-    await inputFor(passenger, { throttle: -1 }, 3650);
-    await impact(passenger, driver, 'moped hits city wall', e => e.obstacle === 'wall' && e.vehicles.includes('moped-1'));
-
     const yaw = car(driver).yaw;
     await inputFor(driver, { throttle: -1, steer: 1 }, 1200);
     const turned = Math.abs(car(driver).yaw - yaw);
@@ -318,6 +320,25 @@ try {
     assert.equal(Object.keys(empty.state.players).length, 1);
     assert.deepEqual(Object.keys(empty.state.vehicles).sort(), trafficIds);
     evidence.push({ scenario: 'room persists with no players', roomId, players: Object.keys(empty.state.players) });
+
+    const venuePlacement = JSON.parse(await readFile(new URL('./layout-venues.json', import.meta.url), 'utf8'));
+    server.define('venues', cityRoom(map, venuePlacement));
+    const { roomId: venueId } = await matchMaker.createRoom('venues', {});
+    const cook = await join(venueId);
+    const outside = await join(venueId);
+    const order = { type: 'order', key: 'beer', index: 3, sceneVersion: 0, request: 1 };
+    cook.room.send('action', order);
+    await wait('active order is present in the SDK patch', () => player(outside, cook.id)?.order?.key === 'beer');
+    const newcomer = await join(venueId);
+    assert.equal(player(newcomer, cook.id).order.key, 'beer');
+    await wait('only the customer becomes intoxicated', () => player(cook)?.beer);
+    assert.equal(player(newcomer).intox, 0);
+    assert.ok(!outside.effects.some(effect => effect.kind === 'gulp'));
+    cook.room.send('action', order);
+    await sleep(latency * 4);
+    assert.equal(player(cook).order, undefined);
+    assert.equal(player(cook).stats.drinks, 1);
+    evidence.push({ scenario: 'late join during order, personal effects and duplicate command rejection' });
   }
 } finally {
   for (const client of connections) client.close();

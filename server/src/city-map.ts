@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { offset } from './map.ts'
 import type { CityMap, MapData, Point, Pose } from './map.ts'
+import type { PoolRules } from './pool.ts'
 
 export const MAP_VERSION = '202612271701'
 
 export interface InitialPlacement {
   spawn?: Pose
+  spawns?: Array<Pose & { interior?: number }>
   vehicles?: Record<string, Pose & { parked?: boolean }>
 }
 
@@ -15,6 +17,7 @@ interface MapModule {
   routeBetween: CityMap['path']
   isOnRoad: CityMap['isOnRoad']
   redSignal: CityMap['redSignal']
+  interiorHeight: CityMap['interiorHeight']
 }
 
 export async function loadCityMap(): Promise<CityMap> {
@@ -24,6 +27,7 @@ export async function loadCityMap(): Promise<CityMap> {
     throw new Error(`Карта должна быть из сборки KuzmaTA ${MAP_VERSION}. Повторите экспорт карты.`)
   }
   const terrain: MapModule = await import(new URL('../.generated/terrain.mjs', import.meta.url).href)
+  const poolRules: PoolRules = await import(new URL('../.generated/pool.mjs', import.meta.url).href)
   const teslaSpawn = { ...offset(map.teslaSpawn, 1.45, 0), yaw: map.teslaSpawn.yaw }
   return {
     ...map,
@@ -34,5 +38,7 @@ export async function loadCityMap(): Promise<CityMap> {
     path: terrain.routeBetween,
     isOnRoad: terrain.isOnRoad,
     redSignal: terrain.redSignal,
+    interiorHeight: terrain.interiorHeight,
+    poolRules,
   }
 }

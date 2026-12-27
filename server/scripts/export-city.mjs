@@ -17,9 +17,12 @@ if (ifMissing) {
   const cached = await Promise.allSettled([
     readFile(resolve(output, 'city.json'), 'utf8').then(JSON.parse),
     readFile(resolve(output, 'terrain.mjs'), 'utf8'),
+    readFile(resolve(output, 'pool.mjs'), 'utf8'),
   ]);
   if (cached[0].status === 'fulfilled' && cached[0].value?.mapVersion === mapVersion &&
-      cached[1].status === 'fulfilled' && cached[1].value.startsWith(terrainHeader)) process.exit(0);
+      cached[0].value.guests && cached[0].value.combat && cached[0].value.delivery && cached[1].status === 'fulfilled' &&
+      cached[1].value.startsWith(terrainHeader) && cached[2].status === 'fulfilled' &&
+      cached[2].value.startsWith(terrainHeader)) process.exit(0);
 }
 
 // Public 0.75 web build from noisoba/kuzmata-play at 83228b3.
@@ -45,17 +48,53 @@ function section(contents, first, last) {
   return contents.slice(from, to);
 }
 
-const [entry, simulation] = await Promise.all([
+const [entry, simulation, renderer] = await Promise.all([
   readChunk('main-CL5HnG-Q.js', 'cc84d32fc211061671e4927eba6aad71d443f6c9adc9ec50e5afeddb79dfbe9b'),
   readChunk('simulation-3mzWs_T5.js', 'cdf924e2d0a32239951c6367fa66b11ffc750941fe9b027b7a00253f8fdc1ae3'),
+  readChunk('render-BbNimlkv.js', '0aa0912b3ba2052608d05f62e9066ad6dd4152d17f188d082664c1612a1db9aa'),
 ]);
 
 // Evaluate the pinned data and pure map functions before the renderer starts.
 const mapSource = `const e = text => text;\n${section(entry, 'var i=e=>e===`pistol`', 'var mn=R[1]')}`;
 const treeSource = section(entry, 'var kg=e=>', 'var Pg=new K');
 const routeSource = section(simulation, 'var je={camry:', ',Ve=[`front`,`rear`');
+const servingSource = section(simulation, 'Wt={fish:', ',Kt={beer:');
+const attackSource = section(simulation, 'Ct={baton:', ',At=1.65');
+const guardSource = section(simulation, 'sn=[{x:-3,z:2}', ',Z={...n}');
+const courierSource = section(simulation, 'var xe=[{name:`Bolt`', 'function Ce(');
+const guestSource = section(renderer, 'var Fl=(e,t)=>', 'var Gl=');
+const poolSource = `${terrainHeader}
+const e = text => text;
+const U = () => { throw new Error('Unexpected pool quaternion order'); };
+class ba {
+  constructor(x, y, z, order) { Object.assign(this, { _x: x, _y: y, _z: z, _order: order }); }
+}
+const ${section(entry, 'Vi=class{', ',K=class{')};
+var ${section(entry, 'Ch=1e3,wh=', 'function Bh(')}
+var ${section(entry, 'Wh=32,Gh=', 'var Jh=')}
+export { zh as PoolGame, qh as opponentShot };
+`;
 const city = runInNewContext(`${mapSource}
   ${treeSource}
+  const { Wt: orderSounds, Gt: blackoutRecovery } = (() => {
+    const ${servingSource};
+    return { Wt, Gt };
+  })();
+  const combat = (() => {
+    const vt = .34, yt = .13;
+    const ${attackSource}, ${guardSource};
+    return { attacks: Ot, weapons: kt, guardOffsets: sn, burst: a };
+  })();
+  const delivery = (() => {
+    ${courierSource}
+    return { services: xe, meals: Se };
+  })();
+  const guests = (() => {
+    const Qt = R, T = re, rn = ie;
+    ${guestSource}
+    return R.map(({room}, index) => Wl(index, true).map(({x,z,yaw,poolPlayer}) =>
+      ({ x: x + room.x, z: z + room.z, yaw, poolPlayer })));
+  })();
   const routes = (function (n, i, o, v, y, x, ne, j, A, I) {
     ${routeSource};
     return Be.map(({name,length,samples,fleet,starts,phase,stops,busNumber}) =>
@@ -64,16 +103,22 @@ const city = runInNewContext(`${mapSource}
   ({
     mapVersion: ${JSON.stringify(mapVersion)},
     roads: A, buildings: T.map(({contour}) => ({contour})),
-    blockers: Kt, bounds: Oe, spawn: At, teslaSpawn: z,
+    blockers: Kt, bounds: Oe, spawn: At, teslaSpawn: z, pickupSpawn: it,
     trees: Mg.map(({point}) => ({point, r: .19})),
-    signals: ke, routes,
+    signals: ke, routes, metro: ge, portals: Ee,
+    interiors: R.map(({x,z,yaw,name,items,room}, index) => ({
+      x,z,yaw,name,items,room, walls: Ze[index], entry: Ve(R[index]),
+      exit: ze(R[index]), counter: Be(R[index]), counterHeight: Ue[index],
+    })),
+    menu: De, orderSounds, blackoutRecovery, combat, delivery, guests,
   });
 `, {}, { timeout: 15_000 });
 
 const validRoutes = city.routes.every(route => Number.isFinite(route.length) && route.length > 0 &&
   route.samples.length > 1 && route.samples.every(sample =>
     [sample.x, sample.z, sample.progress, sample.speed].every(Number.isFinite)));
-if (city.roads.length !== 2765 || city.routes.length !== 9 || !validRoutes) {
+if (city.roads.length !== 2765 || city.routes.length !== 9 || !validRoutes ||
+    city.interiors.length !== 5 || city.metro.length !== 2 || !city.portals.length) {
   throw new Error('Incomplete KuzmaTA route or street export');
 }
 
@@ -81,9 +126,10 @@ await mkdir(output, { recursive: true });
 for (const [file, contents] of [
   ['terrain.mjs', `${terrainHeader}${mapSource}\nexport {
     h as groundHeight, Ot as surfaceHeight, fn as routeBetween, sn as nearestRoad,
-    Me as redSignal, ht as isOnRoad
+    Me as redSignal, ht as isOnRoad, He as interiorHeight
   };\n`],
   ['city.json', JSON.stringify(city)],
+  ['pool.mjs', poolSource],
 ]) {
   const destination = resolve(output, file);
   const temporary = `${destination}.${process.pid}.tmp`;

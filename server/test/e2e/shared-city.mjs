@@ -400,6 +400,14 @@ async function collisions(driver, passenger, late, third) {
   await capture([driver.page, passenger.page], 'same-impact');
   evidence.push({ scenario: 'Tesla and moped collision', event: pair, settled: sharedImpact });
 
+  const wallBefore = await state(passenger.page);
+  assert.equal(at(wallBefore).vehicleId, 'moped-1');
+  await hold(passenger.page, ['s'], 3650);
+  const wall = await sameImpact(passenger.page, driver.page, 'moped hits a city wall', wallBefore.state.tick - 2,
+    event => event.obstacle === 'wall' && event.vehicles.includes('moped-1'));
+  const wallAfter = await settled(passenger.page, driver.page, ['moped-1']);
+  evidence.push({ scenario: 'city wall collision', event: wall, settled: wallAfter });
+
   const stopped = await state(driver.page);
   const tesla = ride(stopped, 'tesla-1');
   // The pursuing patrol can stay in front of the stopped Tesla after the impact.
@@ -415,13 +423,6 @@ async function collisions(driver, passenger, late, third) {
   await stopCar(driver.page, 'tesla-1');
   const footAfter = await waitState(late.page, 'pedestrian displaced', data => near(at(data), pedestrianBefore) > 0.3);
   evidence.push({ scenario: 'pedestrian collision', event: pedestrian, displacement: near(at(footAfter), pedestrianBefore) });
-  const wallBefore = await state(passenger.page);
-  await hold(passenger.page, ['s'], 3650);
-  const wall = await sameImpact(passenger.page, driver.page, 'moped hits a city wall', wallBefore.state.tick - 2,
-    event => event.obstacle === 'wall' && event.vehicles.includes('moped-1'));
-  const wallAfter = await settled(passenger.page, driver.page, ['moped-1']);
-  evidence.push({ scenario: 'city wall collision', event: wall, settled: wallAfter });
-
   const heading = ride(await state(driver.page), 'tesla-1').yaw;
   await hold(driver.page, ['s', 'd'], 1200);
   const turned = await waitState(passenger.page, 'Tesla steers under delay', data => {
@@ -507,6 +508,90 @@ async function launchPair(fixture) {
   }
 }
 
+async function venues(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  const second = await join(b.page);
+  await waitState(b.page, 'only the street is rendered outside', data => data.render?.players[data.id] && !data.render.players[first.id]);
+  assert.equal(at(first).interior, 3);
+  await humanPress(a.page, 'q');
+  await a.page.locator('#center-route').click();
+  await humanPress(a.page, 'e');
+  await a.page.locator('[data-item="beer"]').click();
+  await waitState(b.page, 'live order is in the room state', data => at(data, first.id)?.order?.key === 'beer');
+
+  const c = await pageFor(browser);
+  const third = await join(c.page);
+  assert.equal(at(third, first.id).interior, 3);
+  assert.ok(!third.effects.some(event => ['gulp', 'burp'].includes(event.kind)));
+  await humanPress(c.page, 'e');
+  const destination = await waitState(c.page, 'metro places C at the other station', data => at(data).sceneVersion === 1);
+  assert.ok(near(at(destination), { x: 797.55, z: 937.72 }) < 5);
+  assert.equal(at(destination).interior, null);
+
+  await humanPress(b.page, 'e');
+  await waitState(b.page, 'observer enters Poddon and renders A', data => at(data).interior === 3 && data.render.players[first.id]);
+  await waitState(a.page, 'beer changes A’s intoxication', data => at(data).beer && at(data).intox > 20);
+  await a.page.locator('#intox-value').filter({ hasText: '22%' }).waitFor();
+  await humanPress(a.page, 'e');
+  await a.page.locator('[data-item="fish"]').click();
+  await waitState(b.page, 'fish updates only A’s quest', data => at(data, first.id).fish && !at(data).fish && !at(data).beer);
+  await whileHeld(b.page, ['s'], () => waitState(b.page, 'observer at the door', data => at(data).interaction?.type === 'leaveBar'));
+  await humanPress(b.page, 'e');
+  await waitState(a.page, 'observer leaves the interior without a duplicate', data =>
+    at(data, second.id).interior === null && !data.render.players[second.id]);
+  evidence.push({ scenario: 'metro, shared interior and personal orders', destination: at(destination), bar: 3 });
+
+  const shooter = await pageFor(browser);
+  const shooterState = await join(shooter.page);
+  await humanPress(shooter.page, 'g');
+  await waitState(shooter.page, 'borrow cue', data => at(data).borrowedCue);
+  await humanPress(shooter.page, 'g');
+  await waitState(shooter.page, 'return cue', data => !at(data).borrowedCue);
+  await humanPress(shooter.page, 'e');
+  await shooter.page.getByRole('button', { name: /Гио|Gio/ }).click();
+  await waitState(shooter.page, 'room assigns billiards table', data => data.state.tables[0]?.owner === shooterState.id);
+  const spectator = await pageFor(browser);
+  const late = await join(spectator.page);
+  assert.equal(late.state.tables[0].owner, shooterState.id);
+  await humanPress(spectator.page, 'e');
+  await spectator.page.locator('#pool-right').filter({ hasText: /Гио|Gio/ }).waitFor();
+  await shooter.page.locator('#pool-power').focus();
+  await humanPress(shooter.page, 'Home');
+  await shooter.page.locator('#pool-shoot').click();
+  await waitState(spectator.page, 'observer receives the shot and sees the foul', data => data.state.tables[0].fouls >= 1);
+  await shooter.context.close();
+  const suspended = await waitState(spectator.page, 'table released on disconnect', data => !data.state.tables[0].owner);
+  await spectator.page.getByRole('button', { name: 'Продолжить партию' }).click();
+  const resumed = await waitState(spectator.page, 'late player resumes the same match', data => data.state.tables[0].owner === late.id);
+  assert.equal(resumed.state.tables[0].opponent.name, 'Гио');
+  assert.ok(resumed.state.tables[0].shots >= suspended.state.tables[0].shots);
+  evidence.push({ scenario: 'billiards, shared foul and resume after disconnect', opponent: 'Гио', fouls: resumed.state.tables[0].fouls });
+}
+
+async function portal(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  const initial = await join(b.page);
+  const original = initial.state.portals.guards.map(guard => guard.id);
+  assert.equal(original.length, 3);
+  await whileHeld(a.page, ['f'], () => waitState(a.page, 'first guard defeated', data => data.state.portals.guards.length < 3));
+  const c = await pageFor(browser, 60);
+  const third = await join(c.page);
+  assert.ok(third.state.portals.guards.length > 0);
+  assert.ok(third.state.portals.guards.every(guard => original.includes(guard.id)));
+  assert.ok(!third.effects.some(event => event.kind === 'critterDeath'));
+  const captured = await whileHeld(a.page, ['f'], () => waitState(a.page, 'shared portal captured', data => data.state.portals.owned.includes(0), 25_000));
+  assert.equal(at(captured).score, 180);
+  await waitState(b.page, 'observer sees capture and next objective without a reward', data =>
+    data.state.portals.owned.includes(0) && data.state.portals.task.portal === 1 && at(data, first.id).score === 180 && at(data).score === 0);
+  await waitState(c.page, 'late join sees capture once', data =>
+    data.state.portals.owned.includes(0) && at(data).score === 0 && data.effects.filter(event => event.kind === 'capture').length === 1);
+  evidence.push({ scenario: 'shared portal combat, late join and contribution-only reward', points: 180 });
+}
+
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
   const exited = once(city, 'exit');
@@ -514,9 +599,9 @@ async function stopPair(city) {
   await exited;
 }
 
-export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, artifacts } = {}) {
+export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, venuesOnly = false, portalsOnly = false, artifacts } = {}) {
   const externalOrigin = process.env.KUZMATA_ORIGIN;
-  assert(!(smoke && soloOnly), 'Choose either --smoke or --solo');
+  assert([smoke, soloOnly, venuesOnly, portalsOnly].filter(Boolean).length <= 1, 'Choose one scenario selector');
   const normalLayout = soloOnly || smoke;
   const transport = loopback ? 'Chromium and in-process Colyseus transport' : 'Chromium over HTTP and WebSocket';
   assert(!(loopback && externalOrigin), 'KUZMATA_ORIGIN and --browser-loopback are mutually exclusive');
@@ -527,15 +612,16 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
 
   let pair;
   const ownsBrowser = !browser;
+  const layout = venuesOnly ? 'venues' : portalsOnly ? 'portals' : normalLayout ? undefined : 'fixture';
   try {
     if (loopback) {
       const { createBrowserLoopback, loopbackOrigin } = await import('./browser-loopback.mjs');
       origin = loopbackOrigin;
       browserLoopback = await createBrowserLoopback();
-      await browserLoopback.selectCity(normalLayout ? undefined : 'fixture');
+      await browserLoopback.selectCity(layout);
     } else {
       origin = externalOrigin ?? 'http://127.0.0.1:2767';
-      if (!externalOrigin) pair = await launchPair(normalLayout ? undefined : './layout.json');
+      if (!externalOrigin) pair = await launchPair(layout === 'fixture' ? './layout.json' : layout && `./layout-${layout}.json`);
     }
     multiplayer = new URL('/?multiplayer=1', origin).href;
     browser ??= await chromium.launch({
@@ -546,7 +632,9 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
         ...(process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']),
       ],
     });
-    if (normalLayout) {
+    if (venuesOnly) await venues(browser);
+    else if (portalsOnly) await portal(browser);
+    else if (normalLayout) {
       await solo(browser);
       if (smoke) await normalTesla(browser, 0);
     } else {
@@ -570,6 +658,20 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
         for (const context of contexts) await context.close();
         await browserLoopback.selectCity('traffic');
         await trafficCollision(browser);
+      }
+      for (const context of contexts) await context.close();
+      if (pair || browserLoopback) {
+        if (pair) {
+          await stopPair(pair);
+          pair = await launchPair('./layout-venues.json');
+        } else await browserLoopback.selectCity('venues');
+        await venues(browser);
+        for (const context of contexts) await context.close();
+        if (pair) {
+          await stopPair(pair);
+          pair = await launchPair('./layout-portals.json');
+        } else await browserLoopback.selectCity('portals');
+        await portal(browser);
       }
       for (const context of contexts) await context.close();
       await solo(browser);
@@ -596,6 +698,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       loopback: process.argv.includes('--browser-loopback'),
       soloOnly: process.argv.includes('--solo'),
       smoke: process.argv.includes('--smoke'),
+      venuesOnly: process.argv.includes('--venues'),
+      portalsOnly: process.argv.includes('--portals'),
     });
   } finally {
     if (output) console.log('Chromium', process.argv.includes('--browser-loopback') ? 'loopback' : 'HTTP/WS', resolve(output, 'shared-city.json'));

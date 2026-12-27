@@ -1,3 +1,6 @@
+import type { PoolRules } from './pool.ts'
+import type { CombatRules } from './combat.ts'
+
 export interface Point {
   x: number
   z: number
@@ -32,6 +35,34 @@ export interface Route {
   phase: number
 }
 
+export type MenuItem = 'beer' | 'cocktail' | 'tequila' | 'khinkali' | 'fish' | 'pho'
+
+export interface Interior extends Pose {
+  name: string
+  items: MenuItem[]
+  room: { x: number; z: number; width: number; back: number; front: number; pool?: Box }
+  walls: Box[]
+  entry: Point
+  exit: Point
+  counter: Point
+  counterHeight: number
+}
+
+export interface MetroStation extends Pose {
+  name: string
+}
+
+export interface Meal {
+  name: string
+  energy: number
+  color: number
+}
+
+export interface Delivery {
+  services: Array<{ name: string; color: number; ink: string }>
+  meals: Meal[]
+}
+
 export interface MapData {
   mapVersion: string
   roads: Road[]
@@ -42,8 +73,18 @@ export interface MapData {
   spawn: Pose
   teslaSpawn: Pose
   mopedSpawn?: Pose
+  pickupSpawn?: Pose
   signals: Point[]
   routes: Route[]
+  interiors: Interior[]
+  metro: MetroStation[]
+  portals: Array<Point & { name: string }>
+  menu: Record<MenuItem, { name: string; energy: number; intox: number; duration: number }>
+  orderSounds: Record<MenuItem, Array<[fraction: number, sound: string]>>
+  blackoutRecovery: number
+  combat?: CombatRules
+  delivery?: Delivery
+  guests?: Array<Array<Pose & { poolPlayer?: { name: string; skill: string } }>>
 }
 
 export interface CityMap extends MapData {
@@ -51,6 +92,8 @@ export interface CityMap extends MapData {
   path: (from: Point, to: Point) => Point[]
   isOnRoad: (point: Point) => boolean
   redSignal: (time: number, index: number, vertical: boolean) => boolean
+  interiorHeight: (interior: number, point: Point) => number
+  poolRules?: PoolRules
 }
 
 export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
