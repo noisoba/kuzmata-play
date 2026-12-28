@@ -392,3 +392,33 @@ test('the exported 0.75 city runs a global fleet before and after the last playe
   assert.deepEqual(Object.keys(after.vehicles), Object.keys(chase.vehicles))
   assert.ok(distance(after.vehicles['traffic-1'], chase.vehicles['traffic-1']) > 1)
 })
+
+test('Talgat serves one guest and shares his knockout and the fans', async () => {
+  const map = await loadCityMap()
+  const position = map.talgat!.position
+  const drinks: string[][] = []
+  const world = new CityWorld(map, undefined, { spawns: [
+    point(position.x, position.z + 1.05), point(position.x + 1.05, position.z, Math.PI / 2),
+  ] }, (ids, event) => { if (event.kind === 'drink') drinks.push(ids) })
+  world.join('first')
+  world.join('second')
+  run(world, 1)
+  assert.equal(world.snapshot('same').talgat?.offer?.id, 'first')
+  world.leave('first')
+  run(world, 110)
+  let state = world.snapshot('same')
+  assert.equal(state.talgat?.offer?.id, 'second')
+  assert.equal(state.players.second.blackedOut, true)
+  assert.equal(state.players.second.stats.drinks, 1)
+  assert.deepEqual(drinks, [['second']])
+
+  world.join('returning')
+  world.action('returning', { type: 'weapon', sceneVersion: 0 })
+  run(world, 60, { returning: { hit: true, yaw: Math.PI / 2 } })
+  state = world.snapshot('same')
+  assert.equal(state.talgat?.hp, 0)
+  assert.ok(state.talgat.fans.some(fan => fan.hp === 3 && fan.arrives < state.cityTime))
+  assert.equal(state.players.returning.stats.people, 1)
+  assert.equal(state.players.second.stats.people, 0)
+  assert.deepEqual(drinks, [['second']])
+})

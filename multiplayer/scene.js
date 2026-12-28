@@ -135,6 +135,26 @@ export function updateBarGuests(people, records) {
   }
 }
 
+export function updateSharedTalgat(view, city, dt, hidden) {
+  const encounter = city.snapshot?.talgat;
+  const { player, time } = city.sim;
+  const { offer } = encounter ?? {};
+  const localOffer = offer?.id === city.room?.sessionId;
+  const recipient = offer && (localOffer ? view.human : view.sharedCityActors?.get(offer.id));
+  const subject = recipient ? city.players.get(offer.id) ?? player : player;
+  const group = view.drawTalgat.poolGuest.player.parent;
+  hidden ||= !encounter || Math.hypot(player.x - encounter.position.x, player.z - encounter.position.z) >= 34;
+  view.drawTalgat({
+    time, player: subject, talgatHP: encounter?.hp, talgatHit: encounter?.hit,
+    talgatOfferAt: recipient ? offer.startedAt : undefined, footballFans: encounter?.fans ?? [],
+  }, dt, hidden, view.camera, recipient);
+  city.visibleTalgat = group.visible ? {
+    hp: encounter.hp,
+    visitor: recipient ? offer.id : null,
+    fans: group.children.filter(actor => actor.visible && actor.name.startsWith("football-fan-")).map(actor => actor.name),
+  } : null;
+}
+
 export function updateSharedPedestrians(view, city, dt, hidden, placeFallen) {
   const walkers = view.pedestrians.walkers;
   // The first six native appearances are available on desktop and on touch devices.

@@ -1,6 +1,7 @@
 import type { PoolRules } from './pool.ts'
 import type { CombatRules } from './combat.ts'
 import type { PoliceRules } from './police.ts'
+import type { TalgatData } from './talgat.ts'
 
 export interface Point {
   x: number
@@ -93,6 +94,7 @@ export interface MapData {
   blackoutRecovery: number
   combat?: CombatRules
   police: PoliceRules
+  talgat?: TalgatData
   delivery?: Delivery
   guests?: Array<Array<Pose & { poolPlayer?: { name: string; skill: string } }>>
 }

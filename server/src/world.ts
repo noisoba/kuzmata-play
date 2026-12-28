@@ -11,6 +11,8 @@ import { PoolTable } from './pool.ts'
 import { Pedestrians } from './pedestrians.ts'
 import { officerWeapon, raisesLevel } from './police.ts'
 import type { OfficerWeapon, PoliceUnit, Violation } from './police.ts'
+import { TalgatEncounter } from './talgat.ts'
+import type { TalgatContext } from './talgat.ts'
 
 export const SIMULATION_HZ = 60
 export const SIMULATION_STEP = 1 / SIMULATION_HZ
@@ -67,6 +69,7 @@ interface Player extends Pose, Outfit, Visit {
   stats: ReturnType<typeof playerStats>
   score: number
   borrowedCue: boolean
+  talgatPoolVisit: boolean
   recoverUntil: number
   arrestTicks: number
   chaseCenter: Point
@@ -186,6 +189,7 @@ export interface PlayerEvent {
   origin?: Point
   weapon?: Weapon
   impact?: boolean
+  knockout?: boolean
   capture?: { portal: number; time: number }
   critterKind?: number
   pedestrianId?: number
@@ -245,6 +249,7 @@ export class CityWorld {
   readonly #tables = new Map<number, PoolTable>()
   readonly #portals: Portals
   readonly #pedestrians: Pedestrians
+  readonly #talgat?: TalgatEncounter
   readonly #weaponDrops = new Map<number, Pose & { id: number; weapon: Weapon }>()
   readonly #foodDrops = new Map<number, Pose & { id: number; meal: Meal; at: number; from: Point }>()
   readonly #civilians = new Map<string, Civilian>()
@@ -267,6 +272,7 @@ export class CityWorld {
     this.#colliders = new StaticCity(map)
     this.#portals = new Portals(map.portals, map.combat?.guardOffsets ?? [])
     this.#pedestrians = new Pedestrians(map.sidewalks ?? [])
+    if (map.talgat) this.#talgat = new TalgatEncounter(map.talgat)
     this.#guests = map.guests?.map((guests, index) => guests.map((guest, id) => ({
       ...guest, id, floor: map.interiorHeight(index, guest), hp: id === 0 ? 4 : 3,
     }))) ?? []
@@ -274,7 +280,7 @@ export class CityWorld {
       for (const [index, bar] of map.interiors.entries()) {
         if (bar.room.pool) {
           const guests = this.#guests[index]?.flatMap(guest => guest.poolPlayer ? [guest.poolPlayer] : []) ?? []
-          if (index === 1) guests.push({ name: 'Талгат', skill: 'Знаток' })
+          if (index === 1 && map.talgat) guests.push({ name: map.talgat.name, skill: 'Знаток' })
           this.#tables.set(index, new PoolTable(map.poolRules, index, guests))
         }
       }
@@ -350,7 +356,7 @@ export class CityWorld {
       interior: initial?.interior ?? null, sceneVersion: 0, orderRequest: 0,
       energy: 100, intox: 0, soberRate: 0.67, blackedOut: false,
       poddonOrders: new Set(), cucumber: false, stats: playerStats(), score: 0,
-      borrowedCue: false,
+      borrowedCue: false, talgatPoolVisit: initial?.interior === 1,
       recoverUntil: 0, arrestTicks: 0, chaseCenter: shifted, hornAt: -Infinity,
       weapon: 'fists', weapons: new Set(['pistol']), attackUntil: 0, attackSide: 1,
       rolledAt: -Infinity, rollUntil: 0, rollYaw: spawn.yaw, combo: 0,
@@ -370,6 +376,7 @@ export class CityWorld {
   leave(id: string) {
     const player = this.#players.get(id)
     if (!player) return
+    this.#talgat?.leave(id)
     this.#release(id, player)
     if (player.interior !== null) this.#tables.get(player.interior)?.release(id)
     this.#players.delete(id)
@@ -393,6 +400,7 @@ export class CityWorld {
     const player = this.#players.get(id)
     if (!player || player.blackedOut || player.order || this.tick < player.recoverUntil) return
     const type = isRecord(payload) ? payload.type : payload
+    if (this.#talgat?.visitor === id && type !== 'roll') return
     if (type === 'bar' || type === 'leaveBar' || type === 'metro' || type === 'order') {
       if (isRecord(payload)) this.#visit(id, player, payload)
       return
@@ -631,6 +639,46 @@ export class CityWorld {
     player.stats.best = Math.max(player.stats.best, player.score)
   }
 
+  #talgatContext(time: number): TalgatContext {
+    const height = (point: Point) => this.map.height(point.x, point.z)
+    return {
+      time, players: this.#players,
+      clear: (point, radius) => this.#canStand(point, radius),
+      visible: (from, to) => Math.abs(height(from) - height(to)) < 0.65 && this.#clearLine(from, to, 0.08),
+      ableToDrink: id => {
+        const player = this.#players.get(id)!
+        return !player.blackedOut && !player.attack && !this.#freshInput(player).hit &&
+          this.tick >= player.rollUntil && this.tick >= player.recoverUntil
+      },
+      begin: (id, point) => {
+        const player = this.#players.get(id)!
+        player.yaw = yawTo(player, point)
+        this.#resetMotion(player)
+      },
+      damage: (id, point) => {
+        const player = this.#players.get(id)!
+        if (this.tick < player.rollUntil || this.tick < player.recoverUntil) return
+        player.energy = Math.max(0, player.energy - 6)
+        this.playerEvent(this.#streetAudience(point, 45), { kind: 'hit', impact: true, weapon: 'fists', position: point })
+        if (!player.energy) this.#resetAfterOutcome(id, player, 'wasted', 'Кузьма вырубился · −60 очков', 60)
+      },
+      serve: id => {
+        const player = this.#players.get(id)!
+        player.stats.drinks++
+        player.energy = 100
+        player.intox = 100
+        player.soberRate = 100 / 180
+        player.blackedOut = true
+        player.barReaction = undefined
+        this.#resetMotion(player)
+        this.playerEvent([id], { kind: 'drink', text: `${this.map.talgat!.name} угостил шампанским · Здоровье восстановлено, опьянение 100%` })
+      },
+      fansArrive: point => this.playerEvent(this.#streetAudience(point, 45), {
+        kind: 'notice', text: 'Фанаты «Спартака» бегут на помощь Талгату!',
+      }),
+    }
+  }
+
   #stepAttack(id: string, player: Player, context: PortalContext) {
     const rules = this.map.combat
     if (!rules || player.blackedOut || player.order || player.vehicleId || this.tick < player.recoverUntil ||
@@ -687,6 +735,17 @@ export class CityWorld {
       Math.abs(height - this.map.height(npc.x, npc.z)) < 0.8)
       .sort((left, right) => distance(left, player) - distance(right, player))[0]
     const nearer = (target: Point, other?: Point) => !other || distance(player, target) < distance(player, other)
+    const talgat = this.#talgat?.targets(context.time).filter(npc =>
+      inReach(npc, armed ? 14 : 1.75, armed ? 0.32 : 1.07) &&
+      Math.abs(height - this.map.height(npc.x, npc.z)) < 0.65)
+      .sort((left, right) => distance(left, player) - distance(right, player))[0]
+    if (talgat && nearer(talgat, civilian) && nearer(talgat, officer) && nearer(talgat, guard) && nearer(talgat, pedestrian)) {
+      const knockout = this.#talgat!.hit(talgat, params.damage, id, player, player.attackSide, this.#talgatContext(context.time))
+      if (knockout) player.stats.people++
+      if (!armed) player.energy = Math.max(0, player.energy - 2)
+      this.playerEvent(audience, { kind: 'hit', weapon, knockout, impact: true, position: { x: talgat.x, z: talgat.z } })
+      return
+    }
     if (pedestrian && nearer(pedestrian, civilian) && nearer(pedestrian, officer) && nearer(pedestrian, guard)) {
       this.#pedestrians.hit(pedestrian, params.damage, id, player, context.time, (from, to) => this.#clearLine(from, to, 0.06))
       if (!pedestrian.hp) player.stats.people++
@@ -771,6 +830,9 @@ export class CityWorld {
     if (payload.type === 'poolStart') {
       const guest = this.#guests[index]?.find(guest => guest.poolPlayer?.name === payload.opponent)
       if (guest?.hp === 0) return
+      const name = this.map.talgat?.name
+      if (index === 1 && name && payload.opponent === name && !table.continuing(name) &&
+          (!player.talgatPoolVisit || !this.#talgat?.available)) return
       if (table.claim(id, payload.opponent)) {
         this.#returnCue(player)
         this.#resetMotion(player)
@@ -814,6 +876,7 @@ export class CityWorld {
       return
     }
     if (type === 'bar') {
+      if (index === 1) player.talgatPoolVisit = !player.talgatPoolVisit
       this.#relocate(player, { ...this.map.interiors[index].entry, yaw: 0 }, index)
       return
     }
@@ -991,6 +1054,7 @@ export class CityWorld {
     })
     this.#stepCivilians(combat.time)
     this.#stepGuests(combat.time)
+    this.#talgat?.step(SIMULATION_STEP, this.#talgatContext(combat.time))
     for (const [id, player] of this.#players) {
       soberUp(player, this.map.blackoutRecovery, SIMULATION_STEP)
       player.energy = Math.min(100, player.energy + SIMULATION_STEP * (!player.vehicleId && Math.hypot(player.velocity.x, player.velocity.z) < 0.38 ? 1.2 : 0.34))
@@ -1004,7 +1068,7 @@ export class CityWorld {
         }
       }
       else if (player.order) this.#stepOrder(id, player)
-      else if (!player.blackedOut && this.tick >= player.recoverUntil &&
+      else if (!player.blackedOut && this.tick >= player.recoverUntil && this.#talgat?.visitor !== id &&
           (player.interior === null || this.#tables.get(player.interior)?.owner !== id)) {
         const before = { x: player.x, z: player.z }
         this.#walk(player)
@@ -1285,6 +1349,7 @@ export class CityWorld {
   }
 
   #resetAfterOutcome(id: string, player: Player, kind: 'busted' | 'wasted', text: string, penalty: number) {
+    this.#talgat?.leave(id)
     this.#release(id, player)
     if (player.interior !== null) this.#tables.get(player.interior)?.release(id)
     const spawn = this.#outdoorLanding(this.#spawn, [0, 1.5, 3], [0, 1.5, -1.5]) ?? this.#spawn
@@ -1646,6 +1711,7 @@ export class CityWorld {
       roomId, tick: this.tick, cityTime: this.tick / SIMULATION_HZ,
       portals: this.#portals.snapshot(), weaponDrops: [...this.#weaponDrops.values()], foodDrops: [...this.#foodDrops.values()],
       pedestrians: this.#pedestrians.snapshot(this.map.height),
+      talgat: this.#talgat?.snapshot(),
       civilians: [...this.#civilians.values()].map(({ suspect: _suspect, goal: _goal, ...pose }) => ({ ...pose, fight: pose.fight && { ...pose.fight } })),
       guests: this.#guests.map(guests => guests.map(({ target: _target, ...guest }) => ({ ...guest }))),
       tables: Object.fromEntries([...this.#tables].flatMap(([index, table]) => {
@@ -1664,7 +1730,7 @@ export class CityWorld {
         order: player.order && { key: player.order.key, startedAt: player.order.startedAt },
         beer: player.poddonOrders.has('beer'), fish: player.poddonOrders.has('fish'), cucumber: player.cucumber,
         score: player.score,
-        borrowedCue: player.borrowedCue,
+        borrowedCue: player.borrowedCue, talgatPoolVisit: player.talgatPoolVisit,
         weapon: player.weapon, weapons: [...player.weapons], combo: player.combo,
         attack: player.attack && { weapon: player.attack.weapon, started: player.attack.started, side: player.attackSide },
         rollUntil: player.rollUntil / SIMULATION_HZ, rollYaw: player.rollYaw,

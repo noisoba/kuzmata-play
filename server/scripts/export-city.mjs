@@ -21,7 +21,7 @@ if (ifMissing) {
   ]);
   if (cached[0].status === 'fulfilled' && cached[0].value?.mapVersion === mapVersion &&
       cached[0].value.guests && cached[0].value.combat && cached[0].value.delivery &&
-      cached[0].value.sidewalks?.length && cached[0].value.police && cached[1].status === 'fulfilled' &&
+      cached[0].value.sidewalks?.length && cached[0].value.police && cached[0].value.talgat && cached[1].status === 'fulfilled' &&
       cached[1].value.startsWith(terrainHeader) && cached[2].status === 'fulfilled' &&
       cached[2].value.startsWith(terrainHeader)) process.exit(0);
 }
@@ -57,6 +57,7 @@ const [entry, simulation, renderer] = await Promise.all([
 
 // Evaluate the pinned data and pure map functions before the renderer starts.
 const mapSource = `const e = text => text;\n${section(entry, 'var i=e=>e===`pistol`', 'var mn=R[1]')}`;
+const talgatSource = section(entry, 'var mn=R[1]', ',xn=`attached`');
 const treeSource = section(entry, 'var kg=e=>', 'var Pg=new K');
 const routeSource = section(simulation, 'var je={camry:', ',Ve=[`front`,`rear`');
 const servingSource = section(simulation, 'Wt={fish:', ',Kt={beer:');
@@ -92,6 +93,10 @@ const city = runInNewContext(`${mapSource}
     const ${policeSource};
     return { levels: t1, units: r1, violations: i1, officerAttacks };
   })();
+  const talgat = (() => {
+    ${talgatSource};
+    return { position: hn, name: gn, champagne: _n, fans: vn };
+  })();
   const delivery = (() => {
     ${courierSource}
     return { services: xe, meals: Se };
@@ -121,7 +126,7 @@ const city = runInNewContext(`${mapSource}
       x,z,yaw,name,items,room, walls: Ze[index], entry: Ve(R[index]),
       exit: ze(R[index]), counter: Be(R[index]), counterHeight: Ue[index],
     })),
-    menu: De, orderSounds, blackoutRecovery, combat, delivery, guests, police,
+    menu: De, orderSounds, blackoutRecovery, combat, delivery, guests, police, talgat,
   });
 `, {}, { timeout: 15_000 });
 
@@ -129,7 +134,8 @@ const validRoutes = city.routes.every(route => Number.isFinite(route.length) && 
   route.samples.length > 1 && route.samples.every(sample =>
     [sample.x, sample.z, sample.progress, sample.speed].every(Number.isFinite)));
 if (city.roads.length !== 2765 || city.routes.length !== 9 || !validRoutes || !city.sidewalks.length ||
-    city.interiors.length !== 5 || city.metro.length !== 2 || !city.portals.length || city.police.levels.length !== 6) {
+    city.interiors.length !== 5 || city.metro.length !== 2 || !city.portals.length || city.police.levels.length !== 6 ||
+    !city.talgat.fans.length) {
   throw new Error('Incomplete KuzmaTA route or street export');
 }
 

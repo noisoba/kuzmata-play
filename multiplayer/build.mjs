@@ -50,6 +50,7 @@ const entryHooks = [
   ["S1.event(e,$?.player)", "S1.event(e,e.position??$?.player)"],
   ["S1.event({kind:`horn`},j1.pose):$.horn()", "S1.event({kind:`horn`},j1.pose):sharedCity?sharedCity.horn():$.horn()"],
   ["($.toggleCue(),C1.clearActions(),N0())", "(sharedCity?sharedCity.cue():$.toggleCue(),C1.clearActions(),N0())"],
+  ["$.canPlayTalgat(!!r&&!r.finished)", "sharedCity?sharedCity.canPlayTalgat(n):$.canPlayTalgat(!!r&&!r.finished)"],
   ["Yh(u1,N1[n],i,S1.pool,O1.fpsLimit,e=>{M1.closePool(n,e),d1.replaceChildren()})",
     "Yh(u1,sharedCity?new Map():N1[n],i,S1.pool,O1.fpsLimit,e=>{M1.closePool(n,e),d1.replaceChildren()},sharedCity?.poolControls(n,S1.pool,e))"],
   ["function Yh(t,n,r,i,a,o){", "function Yh(t,n,r,i,a,o,network){"],
@@ -120,6 +121,7 @@ const rendererHooks = [
   ["let r=wd(e.scene,e.animations,{...a,face:t,phone:!0});r.player.scale.setScalar(.91+t%5*.035),r.player.scale.x*=[.92,1.09,1.04,.95,1.16,.98,1.12,.96][t],r.player.visible=!1,r.player.traverse(e=>{e instanceof Y&&(e.castShadow=!0)}),i.push(r)",
     "const makeWalker=()=>{let r=wd(e.scene,e.animations,{...a,face:t,phone:!0});r.player.scale.setScalar(.91+t%5*.035),r.player.scale.x*=[.92,1.09,1.04,.95,1.16,.98,1.12,.96][t],r.player.visible=!1,r.player.traverse(e=>{e instanceof Y&&(e.castShadow=!0)});return r;};const walker=makeWalker();walker.makeSharedCopy=makeWalker;i.push(walker)"],
   ["this.pedestrians.update(e,t,n||l,this.camera)", "(e.sharedCity?updateSharedPedestrians(this,e.sharedCity,t,n||l,Ed):this.pedestrians.update(e,t,n||l,this.camera))"],
+  ["this.drawTalgat(e,t,n||l,this.camera,this.human)", "(e.sharedCity?updateSharedTalgat(this,e.sharedCity,t,n||l):this.drawTalgat(e,t,n||l,this.camera,this.human))"],
   ["let m=f?n:i;if(this.stageLight.position", "let m=f?(e.sharedCitySeat===`passenger`?K(n,.55,.18):n):i;if(this.stageLight.position"],
   ["let a=e.wanted>0&&!s.retiring&&d.exit>=.68", "let a=(e.sharedCity?!!s.target:e.wanted>0)&&!s.retiring&&d.exit>=.68"],
   ["u.poseWeapon(a?Yr(e.wanted,s):void 0", "u.poseWeapon(a?(e.sharedCity?d.weapon:Yr(e.wanted,s)):void 0"],
@@ -160,7 +162,7 @@ const patchedEntry = entryHooks.reduce(
 );
 const patchedRenderer = rendererHooks.reduce(
   (source, [marker, replacement]) => replaceOnce(source, marker, replacement),
-  'import {applyKuzmaOutfit,updateSharedCityActors,updateBarGuests,updateSharedPedestrians} from "./shared-city-scene.js";\n' +
+  'import {applyKuzmaOutfit,updateSharedCityActors,updateBarGuests,updateSharedPedestrians,updateSharedTalgat} from "./shared-city-scene.js";\n' +
   'const sharedNameRendering={Sprite:ct,SpriteMaterial:ne,makeTexture:k};\n' + renderSource,
 );
 const patchedSimulation = replaceOnce(simulationSource,

@@ -58,6 +58,7 @@ class SharedCity {
   players = new Map();
   pedestrians = new Map();
   visiblePedestrians = {};
+  visibleTalgat = null;
   vehicles = new Map();
   claimedVehicles = new Map();
   input = zeroInput;
@@ -89,6 +90,7 @@ class SharedCity {
         players: Object.fromEntries([...city.players].filter(([, value]) => value.interior === city.local?.interior)),
         vehicles: Object.fromEntries([...city.vehicles].map(([id, value]) => [id, { ...value }])),
         pedestrians: structuredClone(city.visiblePedestrians),
+        talgat: structuredClone(city.visibleTalgat),
       }),
     });
   }
@@ -232,6 +234,7 @@ class SharedCity {
     this.initialPose = false;
     this.players.clear();
     this.pedestrians.clear();
+    this.visibleTalgat = null;
     this.vehicles.clear();
     this.effects.length = 0;
     this.connecting = true;
@@ -312,6 +315,7 @@ class SharedCity {
           foodDrops: state.foodDrops ?? previous.foodDrops,
           civilians: state.civilians ?? previous.civilians,
           guests: state.guests ?? previous.guests,
+          talgat: state.talgat ?? previous.talgat,
         };
       } else {
         this.snapshot = state;
@@ -492,6 +496,14 @@ class SharedCity {
     return this.snapshot?.tables[index]?.balls.map(({ orientation: [x, y, z, w], ...ball }) => ({ ...ball, orientation: { x, y, z, w } }));
   }
 
+  canPlayTalgat(index) {
+    const encounter = this.snapshot?.talgat;
+    if (index !== 1 || !encounter) return false;
+    const table = this.snapshot.tables[index];
+    return (table?.opponent?.name === encounter.name && !table.finished) ||
+      (encounter.hp > 0 && this.local?.talgatPoolVisit);
+  }
+
   send(type, message) {
     const room = this.room;
     if (!room) return;
@@ -626,6 +638,10 @@ class SharedCity {
     sim.blackedOut = local.blackedOut;
     sim.barOrder = local.order;
     sim.barReaction = local.barReaction;
+    const encounter = this.snapshot.talgat;
+    sim.talgatHP = encounter?.hp ?? 0;
+    sim.talgatOfferAt = encounter?.offer?.id === this.room.sessionId ? encounter.offer.startedAt : undefined;
+    sim.footballFans = encounter?.fans ?? [];
     sim.beforeCue = local.borrowedCue ? "fists" : undefined;
     sim.weapon = local.weapon;
     sim.collectedWeapons = new Set(local.weapons);

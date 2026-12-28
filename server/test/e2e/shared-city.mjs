@@ -721,6 +721,39 @@ async function swat(browser) {
   evidence.push({ scenario: 'five-star SWAT reinforcement and shared rifle attack', officerId });
 }
 
+async function talgat(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  await whileHeld(a.page, ['w'], () => waitState(b.page, 'the observer sees the champagne handed to the other player', data =>
+    data.state.talgat.offer?.id === first.id && data.render.talgat?.visitor === first.id));
+  await waitState(a.page, 'champagne restores the guest and causes a blackout', data =>
+    at(data).blackedOut && at(data).energy === 100 && at(data).stats.drinks === 1 &&
+    data.effects.some(event => event.kind === 'drink'));
+  const observed = await waitState(b.page, 'the observer sees the guest pass out', data =>
+    at(data, first.id).blackedOut);
+  assert.equal(at(observed).intox, 0);
+  assert.equal(at(observed).stats.drinks, 0);
+  assert.ok(!observed.effects.some(event => event.kind === 'drink'));
+  await humanPress(b.page, 'r');
+  await waitState(b.page, 'the second player equips a pistol', data => at(data).weapon === 'pistol');
+  await whileHeld(b.page, ['f'], () => waitState(b.page, 'the attacker sees Talgat fall', data =>
+    data.state.talgat.hp === 0 && data.render.talgat?.hp === 0));
+  const fight = await waitState(a.page, 'the guest sees the same knockout and arriving fans', data =>
+    data.render.talgat?.hp === 0 && data.render.talgat.fans.length > 0);
+  const fan = fight.render.talgat.fans[0];
+  await waitState(b.page, 'the attacker sees the same fan', data => data.render.talgat?.fans.includes(fan));
+  const c = await pageFor(browser, 60);
+  const late = await join(c.page);
+  assert.equal(late.state.talgat.hit.time, fight.state.talgat.hit.time);
+  assert.ok(!late.effects.some(event => ['drink', 'gunshot'].includes(event.kind)));
+  await waitState(c.page, 'a late join renders the existing fight', data =>
+    data.render.talgat?.hp === 0 && data.render.talgat.fans.includes(fan));
+  await capture([a.page, b.page], 'same-talgat-encounter');
+  evidence.push({ scenario: 'personal champagne and shared Talgat encounter', fan });
+}
+
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
   const exited = once(city, 'exit');
@@ -730,7 +763,7 @@ async function stopPair(city) {
 
 export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, scenario, artifacts } = {}) {
   const externalOrigin = process.env.KUZMATA_ORIGIN;
-  const scenarios = { venues, portals: portal, street, controls, swat };
+  const scenarios = { venues, portals: portal, street, controls, swat, talgat };
   assert([smoke, soloOnly, scenario].filter(Boolean).length <= 1, 'Choose one scenario selector');
   assert(!scenario || Object.hasOwn(scenarios, scenario), 'Choose a supported scenario');
   const normalLayout = soloOnly || smoke;
@@ -825,7 +858,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       loopback: process.argv.includes('--browser-loopback'),
       soloOnly: process.argv.includes('--solo'),
       smoke: process.argv.includes('--smoke'),
-      scenario: ['venues', 'portals', 'street', 'controls', 'swat'].find(name => process.argv.includes(`--${name}`)),
+      scenario: ['venues', 'portals', 'street', 'controls', 'swat', 'talgat'].find(name => process.argv.includes(`--${name}`)),
     });
   } finally {
     if (output) console.log('Chromium', process.argv.includes('--browser-loopback') ? 'loopback' : 'HTTP/WS', resolve(output, 'shared-city.json'));

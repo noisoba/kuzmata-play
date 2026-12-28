@@ -84,6 +84,10 @@ export class PoolTable {
     this.revision++
   }
 
+  continuing(opponent: string) {
+    return this.#game?.opponent?.name === opponent && !this.#game.finished
+  }
+
   shoot(id: string, shot: Record<string, unknown>, emit: Sound) {
     const game = this.#game
     if (!game || this.owner !== id || game.finished || game.rolling || game.turn !== 0 || this.revision !== shot.revision) return
