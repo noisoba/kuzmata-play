@@ -9,6 +9,8 @@ import { angle, clamp, distance, offset, routeAt, StaticCity, yawTo } from './ma
 import type { Box, CityMap, Delivery, Meal, MenuItem, Point, Pose, Route, TrafficModel } from './map.ts'
 import { PoolTable } from './pool.ts'
 import { Pedestrians } from './pedestrians.ts'
+import { officerWeapon, raisesLevel } from './police.ts'
+import type { OfficerWeapon, PoliceUnit, Violation } from './police.ts'
 
 export const SIMULATION_HZ = 60
 export const SIMULATION_STEP = 1 / SIMULATION_HZ
@@ -18,8 +20,7 @@ const RELEASE_SPEED = 1.8
 const RUN_SPEED = 3.85
 const FOOT_RADIUS = 0.31
 const PATROL_VIEW_DISTANCE = 36
-const SEARCH_TIMEOUT = SIMULATION_HZ * 40
-const WANTED_THRESHOLDS = [30, 65, 110, 170, 240]
+const SEARCH_GRACE = 1.25
 
 type VehicleKind = 'tesla' | 'moped' | 'traffic' | 'police' | 'pickup'
 type Model = TrafficModel | 'moped' | 'patrol' | 'pickup'
@@ -51,6 +52,10 @@ interface Player extends Pose, Outfit, Visit {
   wanted: number
   lastSeen: number
   lastKnown: Point
+  sawSuspect: boolean
+  searchTime: number
+  nextDispatch: number
+  offenses: Partial<Record<Violation, number>>
   heat: number
   heatDecayAt: number
   speedingTicks: number
@@ -112,6 +117,8 @@ interface Vehicle extends Box {
   damage: Damage
   startPose: Pose
   officer?: Officer
+  unit?: PoliceUnit
+  slot?: number
   bulletHits: number
   courier?: { service: Delivery['services'][number]; order?: Meal }
 }
@@ -122,7 +129,11 @@ interface Officer extends Pose {
   startedAt: number
   nextStrike: number
   speed: number
-  attack?: { weapon: 'baton' | 'pistol' | 'rifle'; startedAt: number }
+  side: number
+  weapon: OfficerWeapon
+  staggerUntil: number
+  returningAt?: number
+  attack?: { weapon: OfficerWeapon; startedAt: number; firedAt?: number; strikes: number; pitch: number }
   diedAt?: number
 }
 
@@ -159,6 +170,7 @@ export interface CityEffect {
   vehicles: string[]
   playerId?: string
   pedestrianId?: number
+  officerId?: string
   obstacle?: 'wall'
 }
 
@@ -289,10 +301,10 @@ export class CityWorld {
     const localRoute = map.routes[0]
     const northRoute = map.routes[6] ?? map.routes[1]
     if (localRoute) {
-      this.#addVehicle('police-1', 'police', 'patrol', routeAt(localRoute, localRoute.length * 0.32), localRoute, localRoute.length * 0.32)
+      this.#addPatrol(0, localRoute, localRoute.length * 0.32)
     }
     if (northRoute) {
-      this.#addVehicle('police-2', 'police', 'patrol', routeAt(northRoute, northRoute.length * 0.74), northRoute, northRoute.length * 0.74)
+      this.#addPatrol(1, northRoute, northRoute.length * 0.74)
     }
   }
 
@@ -313,18 +325,27 @@ export class CityWorld {
     return vehicle
   }
 
+  #addPatrol(slot: number, route: Route, progress: number) {
+    const car = this.#addVehicle(`police-${slot + 1}`, 'police', 'patrol', routeAt(route, progress), route, progress)
+    car.unit = this.map.police.units[slot]
+    car.slot = slot
+    return car
+  }
+
   join(id: string, profile?: unknown) {
     if (this.#players.has(id)) return
     const slot = this.#players.size % 6
     const initial = this.#placement?.spawns?.[slot]
     const spawn = initial ?? this.#spawn
     const shifted = initial ?? offset(spawn, (slot % 3) * 0.66, Math.floor(slot / 3) * 0.66)
+    const wanted = clamp(Math.floor(initial?.wanted ?? 0), 0, this.map.police.levels.length - 1)
     this.#players.set(id, {
       ...shifted, yaw: spawn.yaw, ...outfit(profile),
       playerName: playerName(isRecord(profile) ? profile.playerName : undefined),
       input: { ...IDLE, yaw: spawn.yaw }, lastInput: -Infinity,
-      velocity: { ...ORIGIN }, impulse: { ...ORIGIN }, vehicleId: '', seat: '', wanted: 0, lastSeen: 0,
-      lastKnown: shifted, heat: 0, heatDecayAt: 0, speedingTicks: 0, compliantTicks: 0,
+      velocity: { ...ORIGIN }, impulse: { ...ORIGIN }, vehicleId: '', seat: '', wanted, lastSeen: this.tick,
+      lastKnown: shifted, heat: this.map.police.levels[wanted].heat, heatDecayAt: 0, speedingTicks: 0, compliantTicks: 0,
+      sawSuspect: false, searchTime: 0, nextDispatch: 0, offenses: {},
       speedingReported: false, lastSignal: -1,
       interior: initial?.interior ?? null, sceneVersion: 0, orderRequest: 0,
       energy: 100, intox: 0, soberRate: 0.67, blackedOut: false,
@@ -436,14 +457,15 @@ export class CityWorld {
     this.#placePassenger(player, car)
     if (seat === 'driver' && !car.claimed) {
       car.claimed = true
-      if (car.kind === 'traffic' || car.kind === 'moped' || car.kind === 'pickup') this.#raiseWanted(player, 1, player)
+      if (car.kind === 'traffic' || car.kind === 'moped') this.#reportViolation(player, 'civilianTheft', player)
+      if (car.kind === 'pickup') this.#reportViolation(player, 'pickupTheft', player)
       if (car.kind === 'traffic' || car.kind === 'moped') this.#ejectCivilian(id, car)
       if (car.kind === 'police') {
-        this.#reportViolation(player, 72, car)
+        this.#reportViolation(player, 'patrolTheft', car)
         car.officer = undefined
         this.#clearTarget(car)
       }
-    } else if (seat === 'driver' && car.kind === 'moped') this.#raiseWanted(player, 1, player)
+    }
   }
 
   #ejectCivilian(id: string, car: Vehicle) {
@@ -492,7 +514,7 @@ export class CityWorld {
       const suspect = this.#players.get(civilian.suspect)
       if (civilian.callAt !== undefined && time >= civilian.callAt) {
         civilian.callAt = undefined
-        if (suspect) this.#raiseWanted(suspect, 1, civilian)
+        if (suspect) this.#reportViolation(suspect, 'courierCall', civilian)
       }
       if (!car || time - civilian.startedAt < 1.05) continue
       civilian.downAt = undefined
@@ -679,19 +701,15 @@ export class CityWorld {
       civilian.hurtAt = context.time
       civilian.nextPunch = context.time + 0.58
       if (!civilian.hp) player.stats.people++
-      this.#reportViolation(player, 32, civilian)
+      this.#reportViolation(player, 'streetFight', civilian)
     } else if (officer && (!guard || (armed && distance(player, officer) < distance(player, guard)))) {
       player.yaw = yawTo(player, officer)
       officer.hp = Math.max(0, officer.hp - params.damage)
       officer.attack = undefined
       officer.nextStrike = context.time + 0.65
-      this.#reportViolation(player, 55, officer)
-      if (!officer.hp) {
-        officer.diedAt = context.time
-        player.stats.people++
-        const drop = this.#dropId++
-        this.#weaponDrops.set(drop, { x: officer.x, z: officer.z, yaw: officer.yaw, id: drop, weapon: player.wanted >= 4 ? 'pistol' : 'baton' })
-      }
+      officer.staggerUntil = context.time + 0.65
+      this.#reportViolation(player, 'officerAttack', officer)
+      if (!officer.hp) this.#knockOutOfficer(player, officer)
     } else if (guard) {
       player.yaw = yawTo(player, guard)
       this.#portals.hit(id, guard, params.damage, player, false, context)
@@ -699,7 +717,7 @@ export class CityWorld {
       const car = [...this.#vehicles.values()].find(candidate => inReach(candidate, 14, 0.16))
       if (car && car.damage.burningAt === undefined) {
         car.bulletHits++
-        if (car.kind === 'police' && car.bulletHits === 1) this.#reportViolation(player, 55, car)
+        if (car.kind === 'police') this.#reportViolation(player, 'patrolShot', car)
         if (car.bulletHits >= 6) {
           car.damage.total = 100
           car.damage.burningAt = context.time
@@ -821,6 +839,7 @@ export class CityWorld {
       if (player.wanted) {
         player.lastKnown = spot
         player.lastSeen = this.tick
+        player.searchTime = 0
       }
       this.playerEvent([id], { kind: 'info', text: `Метро · ${stop.name}` })
     }
@@ -944,7 +963,7 @@ export class CityWorld {
       if (driver && previous) {
         driver.stats.driven += distance(previous, car)
         this.#checkDriving(driver, car, previous)
-        if (Math.abs(car.speed) > 2) this.#runIntoPedestrians(driver, car, previous)
+        if (Math.abs(car.speed) > 2) this.#runIntoFootActors(driver, car, previous)
       }
     }
     this.#resolveVehicles()
@@ -959,7 +978,7 @@ export class CityWorld {
       report: (id, point) => {
         const player = this.#players.get(id)
         if (!player) return
-        this.#reportViolation(player, 32, point)
+        this.#reportViolation(player, 'streetFight', point)
         this.playerEvent([id], { kind: 'notice', text: 'Свидетель вызвал полицию' })
       },
       damage: (id, from) => {
@@ -996,23 +1015,43 @@ export class CityWorld {
     }
   }
 
-  #runIntoPedestrians(driver: Player, car: Vehicle, previous: Point) {
+  #knockOutOfficer(player: Player, officer: Officer) {
+    officer.hp = 0
+    officer.attack = undefined
+    officer.diedAt = this.tick / SIMULATION_HZ
+    player.stats.people++
+    const drop = this.#dropId++
+    this.#weaponDrops.set(drop, { x: officer.x, z: officer.z, yaw: officer.yaw, id: drop, weapon: officer.weapon })
+  }
+
+  #runIntoFootActors(driver: Player, car: Vehicle, previous: Point) {
     const travel = distance(previous, car)
     if (travel < 0.02 || travel > 6) return
     const forward = velocityAt(car.yaw, 1)
     const size = Math.hypot(car.w, car.d) / 2 + 0.31 + travel
-    for (const npc of this.#pedestrians.targets()) {
-      if (distance(npc, car) > size || Math.abs(this.map.height(npc.x, npc.z) - this.map.height(car.x, car.z)) > 0.8) continue
-      const direction = { x: (car.x - previous.x) / travel, z: (car.z - previous.z) / travel }
+    const height = this.map.height(car.x, car.z)
+    const direction = { x: (car.x - previous.x) / travel, z: (car.z - previous.z) / travel }
+    const hits = (npc: Point) => {
+      if (distance(npc, car) > size || Math.abs(this.map.height(npc.x, npc.z) - height) > 0.8) return false
       const fraction = clamp(dot({ x: npc.x - previous.x, z: npc.z - previous.z }, direction), 0, travel)
       const center = { x: previous.x + direction.x * fraction, z: previous.z + direction.z * fraction }
       const difference = { x: npc.x - center.x, z: npc.z - center.z }
-      if (Math.abs(dot(difference, forward)) > car.d / 2 + 0.06 ||
-        Math.abs(dot(difference, { x: forward.z, z: -forward.x })) > car.w / 2 + 0.24 || !this.#clearLine(center, npc, 0.06)) continue
+      return Math.abs(dot(difference, forward)) <= car.d / 2 + 0.06 &&
+        Math.abs(dot(difference, { x: forward.z, z: -forward.x })) <= car.w / 2 + 0.24 && this.#clearLine(center, npc, 0.06)
+    }
+    for (const npc of this.#pedestrians.targets()) {
+      if (!hits(npc)) continue
       this.#pedestrians.knockDown(npc, this.tick / SIMULATION_HZ)
       driver.stats.people++
-      this.#reportViolation(driver, 46, npc)
+      this.#reportViolation(driver, 'pedestrianHit', npc)
       this.effect({ kind: 'collision', x: npc.x, z: npc.z, vehicles: [car.id], pedestrianId: npc.id })
+    }
+    for (const patrol of this.#vehicles.values()) {
+      const officer = patrol.officer
+      if (!officer?.hp || this.tick / SIMULATION_HZ - officer.startedAt < 0.68 || !hits(officer)) continue
+      this.#knockOutOfficer(driver, officer)
+      this.#reportViolation(driver, 'officerHit', officer)
+      this.effect({ kind: 'collision', x: officer.x, z: officer.z, vehicles: [car.id], officerId: officer.id })
     }
   }
 
@@ -1051,7 +1090,7 @@ export class CityWorld {
       player.speedingTicks += 1
       player.compliantTicks = 0
       if (!player.speedingReported && player.speedingTicks >= 2 * SIMULATION_HZ) {
-        this.#reportViolation(player, 11, car)
+        this.#reportViolation(player, 'speeding', car)
         player.speedingReported = true
       }
     } else {
@@ -1068,23 +1107,27 @@ export class CityWorld {
     if (distance(signal, previous) < 7.3 || distance(signal, car) >= 7.3) return
     player.lastSignal = signalIndex
     const vertical = Math.abs(car.z - previous.z) > Math.abs(car.x - previous.x)
-    if (this.map.redSignal(this.tick / SIMULATION_HZ, signalIndex, vertical)) this.#reportViolation(player, 17, car)
+    if (this.map.redSignal(this.tick / SIMULATION_HZ, signalIndex, vertical)) this.#reportViolation(player, 'redLight', car)
   }
 
-  #reportViolation(player: Player, amount: number, position: Point) {
+  #reportViolation(player: Player, violation: Violation, position: Point) {
+    const { levels, violations } = this.map.police
+    const rule = violations[violation]
+    const time = this.tick / SIMULATION_HZ
+    if (time - (player.offenses[violation] ?? -Infinity) < rule.cooldown) return
+    player.offenses[violation] = time
     const previous = player.wanted
-    player.heat = Math.min(WANTED_THRESHOLDS[WANTED_THRESHOLDS.length - 1], player.heat + amount)
+    const max = levels.length - 1
+    const floor = raisesLevel.has(violation) ? levels[Math.min(previous + 1, max)].heat : 0
+    player.heat = clamp(player.heat + rule.points, floor, levels[max].heat)
     player.heatDecayAt = this.tick + SIMULATION_HZ * 12
-    player.wanted = WANTED_THRESHOLDS.filter(threshold => player.heat >= threshold).length
+    while (player.wanted < max && player.heat >= levels[player.wanted + 1].heat) player.wanted++
     if (!player.wanted) return
     if (!previous) player.chaseCenter = { x: position.x, z: position.z }
     player.lastSeen = this.tick
     player.lastKnown = { x: position.x, z: position.z }
-  }
-
-  #raiseWanted(player: Player, levels: number, position: Point) {
-    const next = Math.min(WANTED_THRESHOLDS.length, player.wanted + levels)
-    this.#reportViolation(player, Math.max(0, WANTED_THRESHOLDS[next - 1] - player.heat), position)
+    player.searchTime = 0
+    if (player.wanted > previous) player.nextDispatch = 0
   }
 
   #walk(player: Player) {
@@ -1184,11 +1227,11 @@ export class CityWorld {
         if (other.courier && -approach >= 5.5) this.#spillFood(other)
         if (other.kind === 'police' && car.driver) {
           const driver = this.#players.get(car.driver)
-          if (driver && -approach >= 3) this.#raiseWanted(driver, 1, car)
+          if (driver && -approach >= 3) this.#reportViolation(driver, 'patrolRam', car)
         }
         if (car.kind === 'police' && other.driver) {
           const driver = this.#players.get(other.driver)
-          if (driver && -approach >= 3) this.#raiseWanted(driver, 1, other)
+          if (driver && -approach >= 3) this.#reportViolation(driver, 'patrolRam', other)
         }
       }
     }
@@ -1272,7 +1315,7 @@ export class CityWorld {
           const driver = this.#players.get(car.driver)
           if (driver) {
             driver.stats.people++
-            this.#reportViolation(driver, 46, player)
+            this.#reportViolation(driver, 'pedestrianHit', player)
           }
         }
       }
@@ -1303,42 +1346,104 @@ export class CityWorld {
   }
 
   #dispatchPolice() {
-    const patrols = [...this.#vehicles.values()].filter(car => car.kind === 'police' && !car.claimed && car.damage.burningAt === undefined)
+    const { levels } = this.map.police
+    const patrols = [...this.#vehicles.values()].filter(car => car.kind === 'police' && !car.claimed)
+    for (const car of patrols) if (!car.target && car.officer) this.#retireOfficer(car, car.officer)
     for (const [id, player] of this.#players) {
       if (!player.wanted) {
         if (this.tick >= player.heatDecayAt) player.heat = Math.max(0, player.heat - 0.35 * SIMULATION_STEP)
         continue
       }
-      const assigned = patrols.find(car => car.target === id)
-      const seen = assigned && this.#seesPlayer(assigned.officer ?? assigned, player)
+      const max = levels.length - 1
+      const level = levels[player.wanted]
+      const unit = player.wanted === max ? 'swat' : 'patrol'
+      const assigned = []
+      for (const car of patrols) {
+        if (car.target !== id) continue
+        if (car.unit !== unit || car.damage.explodedAt !== undefined) this.#clearTarget(car)
+        else if (car.officer?.hp !== 0) {
+          const officer = car.officer
+          const onFoot = officer && this.tick / SIMULATION_HZ - officer.startedAt >= 0.68
+          assigned.push({ car, seen: this.#seesPlayer(onFoot ? officer : car, player, onFoot ? 26 : PATROL_VIEW_DISTANCE) })
+        }
+      }
+      const seen = assigned.some(patrol => patrol.seen)
       if (seen) {
         player.lastSeen = this.tick
         player.lastKnown = { x: player.x, z: player.z }
+        player.sawSuspect = true
+        player.searchTime = 0
+      } else if (player.interior !== null || player.sawSuspect || distance(player, player.lastKnown) > 8 ||
+        assigned.some(({ car }) => distance(car.officer ?? car, player.lastKnown) < 12)) {
+        player.searchTime += SIMULATION_STEP
       }
-      if (this.tick - player.lastSeen >= SEARCH_TIMEOUT || (player.interior === null &&
-          distance(player, player.chaseCenter) > 100 + player.wanted * 50)) {
+      const escaped = player.interior === null && distance(player, player.chaseCenter) > level.radius
+      if (escaped || player.searchTime >= level.searchSeconds + SEARCH_GRACE) {
         this.#endPursuit(id, player)
         player.stats.escapes++
-        player.score += 75
-        player.stats.best = Math.max(player.stats.best, player.score)
-        this.playerEvent([id], { kind: 'info', text: 'Патруль отстал · +75 очков' })
+        this.#award(player, 75)
+        const text = escaped ? (unit === 'swat' ? 'Спецназ отстал' : 'Патруль отстал') : 'Полиция прекратила поиски'
+        this.playerEvent([id], { kind: 'info', text: `${text} · +75 очков` })
         continue
       }
-      if (assigned) {
-        this.#stepOfficer(id, assigned, player, Boolean(seen))
+      let arrest = false
+      for (const { car, seen } of assigned) {
+        arrest = this.#stepOfficer(id, car, player, seen) || arrest
+        if (!player.wanted) break
+      }
+      if (!player.wanted) continue
+      player.arrestTicks = arrest ? player.arrestTicks + 1 : 0
+      if (player.arrestTicks >= 7 * SIMULATION_HZ) {
+        this.#resetAfterOutcome(id, player, 'busted', 'Кузьму поймали · штраф 100 очков', 100)
         continue
       }
-      const spare = patrols.filter(car => !car.target)
-      spare.sort((a, b) => distance(a, player) - distance(b, player))
-      if (spare[0]) {
-        spare[0].target = id
-        spare[0].planAt = 0
+      if (assigned.length >= player.wanted || this.tick < player.nextDispatch) continue
+      player.nextDispatch = this.tick + SIMULATION_HZ / 2
+      const spare = patrols.filter(car => car.unit === unit && !car.target && car.officer?.hp !== 0 && car.damage.burningAt === undefined)
+        .sort((a, b) => distance(a, player.lastKnown) - distance(b, player.lastKnown))[0]
+      const reserve = spare ?? this.#reinforcement(unit, player.lastKnown)
+      if (reserve) {
+        reserve.target = id
+        reserve.planAt = 0
+        if (reserve.officer) reserve.officer.returningAt = undefined
       }
     }
   }
 
+  #retireOfficer(car: Vehicle, officer: Officer) {
+    const time = this.tick / SIMULATION_HZ
+    const returningAt = officer.returningAt ??= time
+    const door = offset(car, officer.side * (car.w / 2 + 0.72), -0.35)
+    const gap = distance(officer, door)
+    if (car.damage.explodedAt !== undefined || time - returningAt >= 12 || (officer.hp ? gap < 0.35 : time - (officer.diedAt ?? time) >= 3)) {
+      car.officer = undefined
+      return
+    }
+    if (!officer.hp) return
+    this.#moveOfficer(officer, door, 1.85)
+  }
+
+  #reinforcement(unit: PoliceUnit, destination: Point) {
+    const slot = this.map.police.units.findIndex((kind, index) => kind === unit && !this.#vehicles.has(`police-${index + 1}`))
+    if (slot < 0) return
+    const available = this.map.routes.flatMap(route => route.samples.flatMap((sample, index) => {
+      if (index % 5 || sample.speed < 3) return []
+      const gap = distance(sample, destination)
+      return gap >= 35 && gap <= 85 ? [{ route, progress: sample.progress, gap }] : []
+    })).sort((a, b) => a.gap - b.gap)
+    for (const { route, progress } of available) {
+      const pose = routeAt(route, progress)
+      const parking = { ...pose, w: 2.1, d: 4.9 }
+      if ([...this.#players.values()].some(player => player.interior === null && distance(player, pose) < 24)) continue
+      if ([...this.#vehicles.values()].some(car => distance(car, pose) < 7)) continue
+      if ([...this.#colliders.near(pose, 3)].some(wall => boxContact(parking, wall))) continue
+      return this.#addPatrol(slot, route, progress)
+    }
+  }
+
   #endPursuit(id: string, player: Player) {
-    player.wanted = player.heat = player.arrestTicks = 0
+    player.wanted = player.heat = player.arrestTicks = player.searchTime = 0
+    player.sawSuspect = false
     for (const car of this.#vehicles.values()) {
       if (car.target === id) this.#clearTarget(car)
     }
@@ -1347,54 +1452,62 @@ export class CityWorld {
   #stepOfficer(id: string, car: Vehicle, player: Player, seen: boolean) {
     const targetVehicle = this.#vehicles.get(player.vehicleId)
     const onFootOrStopped = !targetVehicle || Math.abs(targetVehicle.speed) < 1.8
-    const armed = player.wanted >= 4
+    const weapon = officerWeapon(car.unit ?? 'patrol', player.wanted)
+    const armed = weapon !== 'baton'
     const time = this.tick / SIMULATION_HZ
-    if (!car.officer && seen && Math.abs(car.speed) < 0.65 && distance(car, player) < 9 && (armed || onFootOrStopped)) {
-      const spot = [-1, 1].map(side => offset(car, side * (car.w / 2 + 0.72), -0.35)).find(point => this.#canStand(point))
-      if (spot) car.officer = { ...spot, yaw: car.yaw, id: `${car.id}-officer`, hp: player.wanted === 5 ? 5 : 3,
-        speed: 0, startedAt: time, nextStrike: time + 1.4 }
+    if (!car.officer && seen && Math.abs(car.speed) < 0.65 && distance(car, player) < (armed ? 14 : 9) && (armed || onFootOrStopped)) {
+      const spot = [-1, 1].map(side => ({ ...offset(car, side * (car.w / 2 + 0.72), -0.35), side }))
+        .find(point => this.#canStand(point))
+      if (spot) car.officer = { ...spot, yaw: car.yaw, id: `${car.id}-officer`, hp: car.unit === 'swat' ? 5 : 3,
+        weapon, speed: 0, startedAt: time, nextStrike: time + 1.4, staggerUntil: 0 }
     }
     const officer = car.officer
-    if (!officer || !officer.hp || time - officer.startedAt < 0.68) return
+    if (!officer || !officer.hp || time - officer.startedAt < 0.68 || time < officer.staggerUntil) return false
     const target = seen ? player : player.lastKnown
     const range = distance(officer, target)
     officer.yaw = yawTo(officer, target)
-    const shotRange = armed ? 14 : 1.48
-    const weapon = player.wanted === 5 ? 'rifle' : armed ? 'pistol' : 'baton'
-    const contact = seen && onFootOrStopped && range < 2.2 && player.interior === null
-    player.arrestTicks = contact ? player.arrestTicks + 1 : 0
-    if (player.arrestTicks >= 7 * SIMULATION_HZ) {
-      this.#resetAfterOutcome(id, player, 'busted', 'Кузьму поймали · штраф 100 очков', 100)
-      return
-    }
-    if (officer.attack && time >= officer.attack.startedAt + 0.4) {
-      if (seen && range < shotRange && (armed || !targetVehicle) && player.energy > 0) {
-        player.energy = Math.max(0, player.energy - (armed ? 12 : 7))
-        if (!player.energy) this.#resetAfterOutcome(id, player, 'wasted', 'Кузьма вырубился · −60 очков', 60)
+    officer.weapon = weapon
+    if (officer.attack?.weapon !== weapon) officer.attack = undefined
+    const rule = this.map.police.officerAttacks[weapon]
+    const burst = weapon === 'rifle' ? this.map.combat?.burst ?? { count: 3, interval: 0.12 } : { count: 1, interval: 0 }
+    const attack = officer.attack
+    if (attack && attack.strikes < burst.count && time >= attack.startedAt + rule.windup + attack.strikes * burst.interval) {
+      attack.strikes++
+      attack.firedAt = time
+      if (armed && range < rule.range) this.playerEvent(this.#streetAudience(officer, 75), { kind: 'gunshot', weapon, origin: { x: officer.x, z: officer.z } })
+      if (seen && range < rule.range && (armed || !targetVehicle) && this.tick >= player.rollUntil && player.energy > 0) {
+        player.energy = Math.max(0, player.energy - rule.damage)
+        if (!player.energy) {
+          this.#resetAfterOutcome(id, player, 'wasted', 'Кузьма вырубился · −60 очков', 60)
+          return false
+        }
       }
-      if (armed) this.playerEvent(this.#streetAudience(officer, 75), { kind: 'gunshot', position: { x: officer.x, z: officer.z } })
-      officer.attack = undefined
     }
-    if (seen && range < shotRange && time >= officer.nextStrike && !officer.attack) {
-      officer.attack = { weapon, startedAt: time }
-      officer.nextStrike = time + 1.65
+    if (attack && time >= attack.startedAt + rule.duration) officer.attack = undefined
+    if (seen && range < rule.range && time >= officer.nextStrike && !officer.attack && (armed || !targetVehicle)) {
+      const difference = this.map.height(player.x, player.z) - this.map.height(officer.x, officer.z)
+      const pitch = Math.atan2(difference + (targetVehicle ? 1.1 : 1.25) - 1.38, Math.max(0.5, range))
+      officer.attack = { weapon, startedAt: time, strikes: 0, pitch }
+      officer.nextStrike = time + rule.cooldown
     }
     officer.speed = 0
-    if (range > 1.1 && !officer.attack) {
-      const next = [0, 0.55, -0.55, 1.05, -1.05, 1.55, -1.55]
-        .map(turn => offset({ ...officer, yaw: officer.yaw + turn }, 0, -2.85 * SIMULATION_STEP))
-        .find(point => this.#canStand(point, 0.26))
-      if (next) {
-        Object.assign(officer, next)
-        officer.speed = 2.85
-      }
-    }
+    if (range > 1.1 && !officer.attack) this.#moveOfficer(officer, target, 2.85)
+    return seen && onFootOrStopped && range < 2.2 && this.#clearLine(officer, player, 0.12)
   }
 
-  #seesPlayer(patrol: Point, player: Player) {
+  #moveOfficer(officer: Officer, target: Point, speed: number) {
+    officer.yaw = yawTo(officer, target)
+    const next = [0, 0.55, -0.55, 1.05, -1.05, 1.55, -1.55]
+      .map(turn => offset({ ...officer, yaw: officer.yaw + turn }, 0, -speed * SIMULATION_STEP))
+      .find(point => this.#canStand(point, 0.26))
+    officer.speed = next ? speed : 0
+    if (next) Object.assign(officer, next)
+  }
+
+  #seesPlayer(patrol: Point, player: Player, maximumDistance: number) {
     if (player.interior !== null) return false
     const length = distance(patrol, player)
-    if (length > PATROL_VIEW_DISTANCE) return false
+    if (length > maximumDistance) return false
     const sight = {
       x: (patrol.x + player.x) / 2,
       z: (patrol.z + player.z) / 2,
@@ -1410,7 +1523,10 @@ export class CityWorld {
 
   #clearTarget(car: Vehicle) {
     car.target = ''
-    car.officer = undefined
+    if (car.officer) {
+      car.officer.attack = undefined
+      car.officer.returningAt = this.tick / SIMULATION_HZ
+    }
     car.path = []
     car.planAt = 0
     if (car.route) {
@@ -1440,7 +1556,9 @@ export class CityWorld {
       while (car.path.length > 1 && distance(car, car.path[0]) < Math.max(2.2, Math.abs(car.speed) * 0.38)) car.path.shift()
       if (!car.path.length) return { ...IDLE, brake: true }
       destination = car.path[0]
-      speedLimit = Math.min(13, distance(car, target.lastKnown) * 1.15)
+      const gap = distance(car, target.lastKnown)
+      const keepDistance = car.unit === 'swat' || target.wanted >= 4 ? 8.5 : 0
+      speedLimit = Math.min(this.map.police.levels[target.wanted].speed, Math.max(0, gap - keepDistance) * 1.15)
     } else {
       const nearest = this.#nearestRoute(car, route)
       // Reacquire from the simulated position after an impact, with no change to position.
@@ -1554,19 +1672,20 @@ export class CityWorld {
         foodDrop: player.interior === null && !player.vehicleId ? this.#reachableFood(player) : undefined,
         barReaction: player.barReaction,
         chaseX: quantize(player.chaseCenter.x), chaseZ: quantize(player.chaseCenter.z),
-        searchTime: player.wanted ? (this.tick - player.lastSeen) / SIMULATION_HZ : 0,
+        searchTime: quantize(player.searchTime),
         arrestTicks: player.arrestTicks,
         stats: { ...player.stats, driven: quantize(player.stats.driven, 10), walked: quantize(player.stats.walked, 10) },
       }])),
       vehicles: Object.fromEntries([...this.#vehicles].map(([id, car]) => [id, {
-        kind: car.kind, model: car.model, color: car.color, busNumber: car.busNumber,
+        kind: car.kind, model: car.model, color: car.color, busNumber: car.busNumber, unit: car.unit, slot: car.slot,
         x: quantize(car.x), y: quantize(this.map.height(car.x, car.z) + 0.7), z: quantize(car.z),
         yaw: quantize(car.yaw), speed: quantize(car.speed), wheel: quantize(car.wheel), brake: car.brake, throttle: car.throttle,
         driver: car.driver, passenger: car.passenger, target: car.target,
         pursuit: this.#pursuit(car),
         claimed: car.claimed,
         damage: { ...car.damage, dents: { ...car.damage.dents } },
-        officer: car.officer && { ...car.officer, exit: Math.min(1, this.tick / SIMULATION_HZ - car.officer.startedAt), side: 1 },
+        officer: car.officer && { ...car.officer, attack: car.officer.attack && { ...car.officer.attack },
+          exit: Math.min(1, this.tick / SIMULATION_HZ - car.officer.startedAt) },
       }])),
     }
   }

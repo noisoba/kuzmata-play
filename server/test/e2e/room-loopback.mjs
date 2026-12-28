@@ -314,13 +314,14 @@ try {
     assert.equal(rejoining.state.roomId, roomId);
     assert.equal(player(rejoining, driverId), undefined);
     assert.notEqual(rejoining.id, driverId);
-    assert.deepEqual(Object.keys(rejoining.state.vehicles).sort(), trafficIds);
+    assert.ok(trafficIds.every(id => car(rejoining, id)));
+    assert.ok(Object.entries(rejoining.state.vehicles).every(([id, vehicle]) => trafficIds.includes(id) || vehicle.kind === 'police'));
     evidence.push({ scenario: 'steering under delay, drop and rejoin', roundTripMs: latency * 2, turnRadians: turned, dropped: driverId, rejoined: rejoining.id });
 
     await Promise.all([passenger, c, rejoining].map(observer => observer.room.leave()));
     const empty = await join(roomId);
     assert.equal(Object.keys(empty.state.players).length, 1);
-    assert.deepEqual(Object.keys(empty.state.vehicles).sort(), trafficIds);
+    assert.deepEqual(Object.keys(empty.state.vehicles).sort(), Object.keys(rejoining.state.vehicles).sort());
     evidence.push({ scenario: 'room persists with no players', roomId, players: Object.keys(empty.state.players) });
 
     const venuePlacement = JSON.parse(await readFile(new URL('./layout-venues.json', import.meta.url), 'utf8'));

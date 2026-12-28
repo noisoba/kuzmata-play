@@ -21,7 +21,7 @@ if (ifMissing) {
   ]);
   if (cached[0].status === 'fulfilled' && cached[0].value?.mapVersion === mapVersion &&
       cached[0].value.guests && cached[0].value.combat && cached[0].value.delivery &&
-      cached[0].value.sidewalks?.length && cached[1].status === 'fulfilled' &&
+      cached[0].value.sidewalks?.length && cached[0].value.police && cached[1].status === 'fulfilled' &&
       cached[1].value.startsWith(terrainHeader) && cached[2].status === 'fulfilled' &&
       cached[2].value.startsWith(terrainHeader)) process.exit(0);
 }
@@ -65,6 +65,7 @@ const guardSource = section(simulation, 'sn=[{x:-3,z:2}', ',Z={...n}');
 const courierSource = section(simulation, 'var xe=[{name:`Bolt`', 'function Ce(');
 const guestSource = section(renderer, 'var Fl=(e,t)=>', 'var Gl=');
 const sidewalkSource = section(renderer, 'Jd=[],Yd=new Map;', 'var Zd=class');
+const policeSource = section(entry, 't1=[{heat:0,radius:0,speed:13,searchSeconds:0}', ',Q=e=>document.getElementById');
 const poolSource = `${terrainHeader}
 const e = text => text;
 const U = () => { throw new Error('Unexpected pool quaternion order'); };
@@ -82,10 +83,14 @@ const city = runInNewContext(`${mapSource}
     const ${servingSource};
     return { Wt, Gt };
   })();
-  const combat = (() => {
+  const { combat, officerAttacks } = (() => {
     const vt = .34, yt = .13;
     const ${attackSource}, ${guardSource};
-    return { attacks: Ot, weapons: kt, guardOffsets: sn, burst: a };
+    return { combat: { attacks: Ot, weapons: kt, guardOffsets: sn, burst: a }, officerAttacks: Ct };
+  })();
+  const police = (() => {
+    const ${policeSource};
+    return { levels: t1, units: r1, violations: i1, officerAttacks };
   })();
   const delivery = (() => {
     ${courierSource}
@@ -116,7 +121,7 @@ const city = runInNewContext(`${mapSource}
       x,z,yaw,name,items,room, walls: Ze[index], entry: Ve(R[index]),
       exit: ze(R[index]), counter: Be(R[index]), counterHeight: Ue[index],
     })),
-    menu: De, orderSounds, blackoutRecovery, combat, delivery, guests,
+    menu: De, orderSounds, blackoutRecovery, combat, delivery, guests, police,
   });
 `, {}, { timeout: 15_000 });
 
@@ -124,7 +129,7 @@ const validRoutes = city.routes.every(route => Number.isFinite(route.length) && 
   route.samples.length > 1 && route.samples.every(sample =>
     [sample.x, sample.z, sample.progress, sample.speed].every(Number.isFinite)));
 if (city.roads.length !== 2765 || city.routes.length !== 9 || !validRoutes || !city.sidewalks.length ||
-    city.interiors.length !== 5 || city.metro.length !== 2 || !city.portals.length) {
+    city.interiors.length !== 5 || city.metro.length !== 2 || !city.portals.length || city.police.levels.length !== 6) {
   throw new Error('Incomplete KuzmaTA route or street export');
 }
 

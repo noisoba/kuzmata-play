@@ -413,7 +413,7 @@ class SharedCity {
     const { vehicleId, vehicle } = candidate;
     const name = vehicleNames[vehicle.kind] ?? modelNames[vehicle.model];
     const label = !vehicle.claimed && vehicle.kind === "traffic" ? "Вытащить водителя и сесть"
-      : !vehicle.claimed && ["pickup", "police"].includes(vehicle.kind) ? `Угнать ${name}` : `За руль · ${name}`;
+      : !vehicle.claimed && ["pickup", "police"].includes(vehicle.kind) ? `Угнать ${vehicle.unit === "swat" ? "машину спецназа" : name}` : `За руль · ${name}`;
     return vehicle.driver
       ? { type: "ride", vehicleId, label: `Пассажир · ${name}` }
       : { type: "drive", vehicleId, label };
@@ -690,7 +690,7 @@ class SharedCity {
           (pose.kind === "traffic" && (pose.claimed || pose.damage.burningAt !== undefined))) {
         let vehicle = this.claimedVehicles.get(id);
         if (!vehicle) {
-          vehicle = { isPickup: pose.kind === "pickup", isPatrol: pose.kind === "police" };
+          vehicle = { isPickup: pose.kind === "pickup", isPatrol: pose.kind === "police", isSwat: pose.unit === "swat" };
           if (pose.kind === "traffic") vehicle.civilian = { ...pose, id, kind: pose.model, dimensions: this.vehicleDimensions[pose.model] };
           this.claimedVehicles.set(id, vehicle);
         }
@@ -700,7 +700,8 @@ class SharedCity {
         if (id === local.vehicleId) sim.selectedVehicle = playable.length;
         playable.push(vehicle);
       } else if (pose.kind === "police") {
-        patrols.push({ ...pose, unit: "patrol", active: true, unmounted: false, retiring: false, cruising: !pose.target });
+        patrols[pose.slot ?? patrols.length] = { ...pose, active: true, unmounted: false,
+          retiring: pose.officer?.returningAt !== undefined, cruising: !pose.target };
       } else if (pose.kind === "traffic") {
         traffic.push({
           ...pose, ...this.groundPose(pose), id: Number(id.split("-").at(-1)), kind: pose.model,

@@ -350,7 +350,8 @@ async function leaveAndRejoin(browser, driver, driverId, passenger) {
   const back = await join(rejoining.page);
   assert.notEqual(back.id, driverId);
   assert.equal(back.state.roomId, before.state.roomId);
-  assert.deepEqual(Object.keys(back.state.vehicles).sort(), Object.keys(before.state.vehicles).sort());
+  assert.ok(Object.keys(before.state.vehicles).every(id => Object.hasOwn(back.state.vehicles, id)));
+  assert.ok(Object.entries(back.state.vehicles).every(([id, vehicle]) => Object.hasOwn(before.state.vehicles, id) || vehicle.kind === 'police'));
   assert.equal(back.state.players[driverId], undefined);
   evidence.push({ scenario: 'disconnect and rejoin', originalPlayer: driverId, newPlayer: back.id, roomId: back.state.roomId, delayPerDirectionMs: 75 });
 }
@@ -694,6 +695,32 @@ async function controls(browser) {
   evidence.push({ scenario: 'touch controls, shared drive and independent foot and vehicle cameras' });
 }
 
+async function swat(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  assert.equal(at(first).wanted, 4);
+  await humanPress(a.page, 'e');
+  await waitState(a.page, 'moped theft raises the suspect to the fifth star', data => at(data).vehicleId === 'moped-1' && at(data).wanted === 5);
+  const response = await waitState(b.page, 'observer receives SWAT reinforcements', data => {
+    const assigned = Object.values(data.state.vehicles).filter(car => car.target === first.id);
+    return assigned.length >= 2 && assigned.every(car => car.unit === 'swat') && ride(data, 'police-5')?.officer?.weapon === 'rifle';
+  });
+  const officerId = ride(response, 'police-5').officer.id;
+  assert.equal(at(response).wanted, 0);
+  await waitState(b.page, 'the rifle attack reaches the observer while wanted stays personal', data =>
+    data.effects.filter(event => event.kind === 'gunshot' && event.weapon === 'rifle').length >= 3 &&
+    at(data).wanted === 0 && at(data).energy === 100 && at(data, first.id).energy < 90);
+  const c = await pageFor(browser, 60);
+  const late = await join(c.page);
+  assert.equal(ride(late, 'police-5').officer.id, officerId);
+  assert.equal(ride(late, 'police-5').target, first.id);
+  assert.equal(at(late).wanted, 0);
+  await capture([a.page, b.page], 'same-swat-response');
+  evidence.push({ scenario: 'five-star SWAT reinforcement and shared rifle attack', officerId });
+}
+
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
   const exited = once(city, 'exit');
@@ -703,7 +730,7 @@ async function stopPair(city) {
 
 export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, scenario, artifacts } = {}) {
   const externalOrigin = process.env.KUZMATA_ORIGIN;
-  const scenarios = { venues, portals: portal, street, controls };
+  const scenarios = { venues, portals: portal, street, controls, swat };
   assert([smoke, soloOnly, scenario].filter(Boolean).length <= 1, 'Choose one scenario selector');
   assert(!scenario || Object.hasOwn(scenarios, scenario), 'Choose a supported scenario');
   const normalLayout = soloOnly || smoke;
@@ -798,7 +825,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       loopback: process.argv.includes('--browser-loopback'),
       soloOnly: process.argv.includes('--solo'),
       smoke: process.argv.includes('--smoke'),
-      scenario: ['venues', 'portals', 'street', 'controls'].find(name => process.argv.includes(`--${name}`)),
+      scenario: ['venues', 'portals', 'street', 'controls', 'swat'].find(name => process.argv.includes(`--${name}`)),
     });
   } finally {
     if (output) console.log('Chromium', process.argv.includes('--browser-loopback') ? 'loopback' : 'HTTP/WS', resolve(output, 'shared-city.json'));

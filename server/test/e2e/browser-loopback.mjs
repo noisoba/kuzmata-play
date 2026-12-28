@@ -14,9 +14,9 @@ export const loopbackOrigin = 'https://kuzmata.test';
 export async function createBrowserLoopback() {
   const map = await loadCityMap();
   const loadLayout = async name => JSON.parse(await readFile(new URL(name, import.meta.url), 'utf8'));
-  const [placement, trafficPlacement, venuesPlacement, portalPlacement, streetPlacement] = await Promise.all([
+  const [placement, trafficPlacement, venuesPlacement, portalPlacement, streetPlacement, swatPlacement] = await Promise.all([
     loadLayout('./layout.json'), loadLayout('./layout-traffic.json'), loadLayout('./layout-venues.json'),
-    loadLayout('./layout-portals.json'), loadLayout('./layout-street.json'),
+    loadLayout('./layout-portals.json'), loadLayout('./layout-street.json'), loadLayout('./layout-swat.json'),
   ]);
   const dist = process.env.KUZMATA_CLIENT
     ? resolve(process.env.KUZMATA_CLIENT, 'dist')
@@ -30,6 +30,7 @@ export async function createBrowserLoopback() {
   server.define('tbilisi-venues', cityRoom(map, venuesPlacement));
   server.define('tbilisi-portals', cityRoom(map, portalPlacement));
   server.define('tbilisi-street', cityRoom(map, streetPlacement));
+  server.define('tbilisi-swat', cityRoom(map, swatPlacement));
   await matchMaker.accept(true);
 
   let roomId;

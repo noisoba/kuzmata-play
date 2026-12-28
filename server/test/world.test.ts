@@ -14,10 +14,12 @@ const waypoints = [
 ]
 const loop: Route = { name: 'loop', length: 144, samples: waypoints, fleet: ['tesla'], phase: 0.1 }
 const point = (x: number, z: number, yaw = 0): Pose => ({ x, z, yaw })
+const { police } = await loadCityMap()
 const flat: CityMap = {
   mapVersion: MAP_VERSION,
   roads: [], buildings: [], blockers: [], trees: [], routes: [loop, loop], signals: [],
   interiors: [], metro: [], portals: [], menu: {} as CityMap['menu'], orderSounds: {} as CityMap['orderSounds'], blackoutRecovery: 95,
+  police,
   bounds: { left: -60, right: 60, top: -60, bottom: 60 },
   spawn: point(2.2, 0), teslaSpawn: point(0, 0),
   height: () => 0,
@@ -178,6 +180,29 @@ test('the wanted driver is arrested by a shared officer and the observer keeps c
   assert.equal(state.players.a.sceneVersion, 1)
   assert.equal(state.players.a.vehicleId, '')
   assert.ok(state.players.b.stats.walked > 10)
+})
+
+test('fifth star dispatches SWAT instead of regular patrols and uses the original search timer', async () => {
+  const map = await loadCityMap()
+  const world = new CityWorld(map, undefined, { spawns: [
+    { x: 405.9, z: 354.1, yaw: 2.35, wanted: 4 }, { x: 403.2, z: 355.8, yaw: 2.35 },
+  ], vehicles: { 'police-5': point(411.15, 352.72, 0.77) } })
+  world.join('suspect')
+  world.join('observer')
+  run(world, 2)
+  assert.ok(Object.values(world.snapshot('test').vehicles).some(car => car.unit === 'patrol' && car.target === 'suspect'))
+  world.action('suspect', { type: 'drive', vehicleId: 'moped-1' })
+  run(world, 135)
+  const state = world.snapshot('test')
+  assert.equal(state.players.suspect.wanted, 5)
+  assert.equal(state.players.observer.wanted, 0)
+  const squad = Object.values(state.vehicles).filter(car => car.target === 'suspect')
+  assert.ok(squad.length >= 2)
+  assert.ok(squad.every(car => car.unit === 'swat'))
+  assert.equal(state.vehicles['police-5'].officer?.weapon, 'rifle')
+  assert.equal(map.police.levels[5].searchSeconds, 28)
+  world.leave('suspect')
+  assert.ok(Object.values(world.snapshot('test').vehicles).every(car => !car.target))
 })
 
 test('a severe collision burns the same car for both seats and each occupant can survive or respawn', () => {

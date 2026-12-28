@@ -1,5 +1,6 @@
 import type { PoolRules } from './pool.ts'
 import type { CombatRules } from './combat.ts'
+import type { PoliceRules } from './police.ts'
 
 export interface Point {
   x: number
@@ -91,6 +92,7 @@ export interface MapData {
   orderSounds: Record<MenuItem, Array<[fraction: number, sound: string]>>
   blackoutRecovery: number
   combat?: CombatRules
+  police: PoliceRules
   delivery?: Delivery
   guests?: Array<Array<Pose & { poolPlayer?: { name: string; skill: string } }>>
 }
