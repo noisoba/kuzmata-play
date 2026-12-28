@@ -128,6 +128,9 @@ const rendererHooks = [
   ["p=Cr(l?.weapon)?Math.atan2(e.playerAimHeight-o(d)-1.38,Math.max(.5,c(d,e.player))):0", "p=e.sharedCity?(l?.pitch??0):Cr(l?.weapon)?Math.atan2(e.playerAimHeight-o(d)-1.38,Math.max(.5,c(d,e.player))):0"],
   ["n.lights(e.hero),n.cue&&(n.cue.visible=!e.borrowedCue);",
     "n.lights(e.hero),n.cue&&(n.cue.visible=e.sharedCity?e.sharedCity.cueAtTable(u):!e.borrowedCue);if(e.sharedCity)updateBarGuests(n.people,e.sharedCity.barGuests(u));const balls=e.sharedCity?.poolBalls(u);if(balls)bl(n.room,balls);"],
+  ["n.people.update(e.time,e.hero,r,t,i,e.barReaction?.key===`hush`?e.barReaction.guest:-1)",
+    "const audience=e.sharedCity?.barAudience(u);n.people.update(e.time,audience?.player??e.hero,r,t,audience?.elapsed??i,audience?.guest??(e.barReaction?.key===`hush`?e.barReaction.guest:-1))"],
+  ["we?.key===`beer`&&e.barLaughter&&u!==null", "we?.key===`beer`&&e.barLaughter&&(!e.sharedCity||e.barLaughter.playerId===e.sharedCity.room?.sessionId)&&u!==null"],
   ["this.skyDome.position.copy(this.camera.position),!this.sun.castShadow",
     "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(n?this.stageHero:this.hero,e.sharedCity.outfit),!n&&updateSharedCityActors(this,e.sharedCity,t,{...sharedNameRendering,mopedModel:this.claimedTraffic.get(e.vehicles[1])?.model.root,placeMopedRider:Df,floorAt:u===null?null:this.bar(u).people.floorAt,menu:ge})),!this.sun.castShadow"],
 ];

@@ -84,7 +84,8 @@ interface Player extends Pose, Outfit, Visit {
   rollYaw: number
   combo: number
   previousWeapon?: Weapon
-  barReaction?: { key: 'beer' | 'khinkali'; startedAt: number }
+  barReaction?: { key: 'beer' | 'khinkali'; startedAt: number } |
+    { key: 'hush'; startedAt: number; guest: number; turn: number }
 }
 
 type BodySide = 'front' | 'rear' | 'left' | 'right'
@@ -166,6 +167,13 @@ interface BarGuest extends Pose {
   poolPlayer?: { name: string; skill: string }
 }
 
+interface BarLaughter {
+  playerId: string
+  startedAt: number
+  played: boolean
+  nextLine: number
+}
+
 export interface CityEffect {
   kind: 'collision'
   x: number
@@ -190,6 +198,7 @@ export interface PlayerEvent {
   weapon?: Weapon
   impact?: boolean
   knockout?: boolean
+  startedAt?: number
   capture?: { portal: number; time: number }
   critterKind?: number
   pedestrianId?: number
@@ -254,6 +263,7 @@ export class CityWorld {
   readonly #foodDrops = new Map<number, Pose & { id: number; meal: Meal; at: number; from: Point }>()
   readonly #civilians = new Map<string, Civilian>()
   readonly #guests: BarGuest[][]
+  readonly #barLaughter = new Map<number, BarLaughter>()
   #dropId = 0
 
   readonly map: CityMap
@@ -855,8 +865,59 @@ export class CityWorld {
   }
 
   #poolSound(index: number) {
-    const audience = [...this.#players].filter(([, player]) => player.interior === index).map(([id]) => id)
+    const audience = this.#barAudience(index)
     return (sound: string, force: number) => this.playerEvent(audience, { kind: 'pool-sound', index, sound, force })
+  }
+
+  #barAudience(index: number) {
+    return [...this.#players].filter(([, player]) => player.interior === index).map(([id]) => id)
+  }
+
+  #canLaugh(index: number, guest: BarGuest) {
+    return guest.id > 0 && guest.hp > 0 && !guest.target &&
+      Math.abs(guest.floor - this.map.interiors[index].counterHeight) < 0.82
+  }
+
+  #stepBarLaughter(time: number) {
+    const rules = this.map.barReactions
+    if (!rules) return
+    for (const [index, scene] of this.#barLaughter) {
+      const speaker = this.#players.get(scene.playerId)
+      const guests = this.#guests[index].filter(guest => this.#canLaugh(index, guest))
+      const elapsed = time - scene.startedAt
+      const reaction = speaker?.barReaction
+      const hushAt = scene.startedAt + rules.hushStart
+      const followsScene = (reaction?.key === 'beer' && reaction.startedAt === scene.startedAt) ||
+        (reaction?.key === 'hush' && reaction.startedAt === hushAt)
+      if (!speaker || speaker.interior !== index || speaker.blackedOut || !guests.length ||
+          elapsed >= rules.hushStart + rules.hushEnds || (!followsScene && elapsed >= rules.laughEnds)) {
+        if (speaker && reaction?.key === 'hush') speaker.barReaction = undefined
+        this.#barLaughter.delete(index)
+        continue
+      }
+      if (!scene.played && elapsed >= rules.laughDelay) {
+        scene.played = true
+        this.playerEvent(this.#barAudience(index), { kind: 'barLaugh', index, startedAt: scene.startedAt })
+      }
+      if (reaction?.key === 'beer' && followsScene && time >= hushAt) {
+        const guest = guests.sort((left, right) => Number(right.z > speaker.z) - Number(left.z > speaker.z) ||
+          distance(speaker, left) - distance(speaker, right))[0]
+        speaker.barReaction = {
+          key: 'hush', startedAt: hushAt,
+          guest: guest.id, turn: angle(yawTo(speaker, guest) - speaker.yaw),
+        }
+      } else if (reaction?.key === 'hush' && followsScene) {
+        if (!guests.some(guest => guest.id === reaction.guest)) {
+          speaker.barReaction = undefined
+          continue
+        }
+        const cue = rules.cues[scene.nextLine]
+        if (cue && time - reaction.startedAt >= cue.at) {
+          scene.nextLine++
+          this.playerEvent(this.#barAudience(index), cue)
+        }
+      }
+    }
   }
 
   #visit(id: string, player: Player, payload: Record<string, unknown>) {
@@ -871,6 +932,7 @@ export class CityWorld {
       if (!key || typeof request !== 'number' || !Number.isSafeInteger(request) || request <= player.orderRequest) return
       player.orderRequest = request
       this.#resetMotion(player)
+      player.barReaction = undefined
       player.yaw = 0
       player.order = { key, startedAt: this.tick / SIMULATION_HZ, nextSound: 0 }
       return
@@ -951,7 +1013,13 @@ export class CityWorld {
     }
     if (elapsed < item.duration) return
     player.order = undefined
-    if (key === 'beer' || key === 'khinkali') player.barReaction = { key, startedAt: this.tick / SIMULATION_HZ }
+    const time = this.tick / SIMULATION_HZ
+    if (key === 'beer' || key === 'khinkali') player.barReaction = { key, startedAt: time }
+    const index = player.interior
+    if (key === 'beer' && index !== null && this.map.barReactions && !this.#barLaughter.has(index) &&
+        this.#guests[index]?.some(guest => this.#canLaugh(index, guest))) {
+      this.#barLaughter.set(index, { playerId: id, startedAt: time, played: false, nextLine: 0 })
+    }
     player.energy = Math.min(100, player.energy + item.energy)
     let text = `${item.name} · +${item.energy} энергии`
     if (item.intox > 0) {
@@ -1071,12 +1139,13 @@ export class CityWorld {
       else if (!player.blackedOut && this.tick >= player.recoverUntil && this.#talgat?.visitor !== id &&
           (player.interior === null || this.#tables.get(player.interior)?.owner !== id)) {
         const before = { x: player.x, z: player.z }
-        this.#walk(player)
+        this.#walk(id, player)
         if (player.interior === null) this.#resolvePedestrian(id, player)
         player.stats.walked += distance(before, player)
         this.#stepAttack(id, player, combat)
       }
     }
+    this.#stepBarLaughter(combat.time)
   }
 
   #knockOutOfficer(player: Player, officer: Officer) {
@@ -1194,11 +1263,16 @@ export class CityWorld {
     if (player.wanted > previous) player.nextDispatch = 0
   }
 
-  #walk(player: Player) {
+  #walk(id: string, player: Player) {
     const input = this.#freshInput(player)
     const strength = Math.hypot(input.moveX, input.moveZ)
-    if (player.barReaction && (strength > 0.06 || input.hit ||
-        this.tick / SIMULATION_HZ - player.barReaction.startedAt >= 2.47)) player.barReaction = undefined
+    const reaction = player.barReaction
+    const laughter = player.interior === null ? undefined : this.#barLaughter.get(player.interior)
+    if (reaction && (strength > 0.06 || input.hit || this.tick < player.rollUntil ||
+        (reaction.key !== 'hush' && !(reaction.key === 'beer' && laughter?.playerId === id && laughter.startedAt === reaction.startedAt) &&
+          this.tick / SIMULATION_HZ - reaction.startedAt >= (this.map.barReactions?.reactions[reaction.key] ?? 2.47)))) {
+      player.barReaction = undefined
+    }
     const normalizer = Math.max(1, strength)
     const imbalance = Math.min(1, player.intox / 90)
     const crawling = Math.ceil(player.intox) >= 90
@@ -1714,6 +1788,9 @@ export class CityWorld {
       talgat: this.#talgat?.snapshot(),
       civilians: [...this.#civilians.values()].map(({ suspect: _suspect, goal: _goal, ...pose }) => ({ ...pose, fight: pose.fight && { ...pose.fight } })),
       guests: this.#guests.map(guests => guests.map(({ target: _target, ...guest }) => ({ ...guest }))),
+      barLaughter: Object.fromEntries([...this.#barLaughter].map(([index, { playerId, startedAt, played }]) => [index, {
+        playerId, startedAt, sounded: played && this.tick / SIMULATION_HZ - startedAt < (this.map.barReactions?.laughEnds ?? 0),
+      }])),
       tables: Object.fromEntries([...this.#tables].flatMap(([index, table]) => {
         const state = table.snapshot()
         return state ? [[index, state] as const] : []

@@ -94,6 +94,7 @@ export function cityRoom(map: CityMap, placement?: InitialPlacement) {
         foodDrops: JSON.stringify(previous.foodDrops) !== JSON.stringify(current.foodDrops) ? current.foodDrops : undefined,
         civilians: JSON.stringify(previous.civilians) !== JSON.stringify(current.civilians) ? current.civilians : undefined,
         guests: JSON.stringify(previous.guests) !== JSON.stringify(current.guests) ? current.guests : undefined,
+        barLaughter: JSON.stringify(previous.barLaughter) !== JSON.stringify(current.barLaughter) ? current.barLaughter : undefined,
         talgat: JSON.stringify(previous.talgat) !== JSON.stringify(current.talgat) ? current.talgat : undefined,
         removedPlayers: Object.keys(previous.players).filter(id => !Object.hasOwn(current.players, id)),
       }

@@ -19,6 +19,15 @@ export interface Visit {
   order?: { key: MenuItem; startedAt: number; nextSound: number }
 }
 
+export interface BarReactionRules {
+  reactions: Record<'beer' | 'khinkali', number>
+  laughDelay: number
+  laughEnds: number
+  hushStart: number
+  hushEnds: number
+  cues: Array<{ at: number; kind: string; text?: string; toastSeconds?: number }>
+}
+
 export function nearbyPlace(map: CityMap, player: Point & Visit): InteriorAction | undefined {
   const { interior } = player
   if (interior !== null) {

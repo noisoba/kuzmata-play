@@ -422,3 +422,34 @@ test('Talgat serves one guest and shares his knockout and the fans', async () =>
   assert.equal(state.players.second.stats.people, 0)
   assert.deepEqual(drinks, [['second']])
 })
+
+test('one beer starts a public reaction and hush cues arrive once for each visitor present', async () => {
+  const map = await loadCityMap()
+  const events: Array<{ ids: string[]; kind: string }> = []
+  const world = new CityWorld(map, undefined, { spawns: [
+    { ...point(1520, -1.5), interior: 3 },
+    { ...point(1521, 0), interior: 3 },
+    { ...point(1521, 1), interior: 3 },
+  ] }, (ids, event) => events.push({ ids, kind: event.kind }))
+  world.join('drinker')
+  world.join('guest')
+  world.action('drinker', { type: 'order', index: 3, sceneVersion: 0, request: 1, key: 'beer' })
+  run(world, Math.ceil((map.menu.beer.duration + 1.3) * SIMULATION_HZ))
+  assert.equal(world.snapshot('test').barLaughter[3].playerId, 'drinker')
+  assert.deepEqual(events.filter(event => event.kind === 'barLaugh'), [{ ids: ['drinker', 'guest'], kind: 'barLaugh' }])
+  world.join('late')
+  run(world, 5 * SIMULATION_HZ)
+  let state = world.snapshot('test')
+  assert.equal(state.players.drinker.barReaction?.key, 'hush')
+  assert.equal(state.players.guest.barReaction, undefined)
+  assert.equal(state.players.guest.intox, 0)
+  assert.equal(state.players.late.intox, 0)
+  assert.deepEqual(events.filter(event => event.kind === 'hushLoud'), [{ ids: ['drinker', 'guest', 'late'], kind: 'hushLoud' }])
+  run(world, 8 * SIMULATION_HZ)
+  state = world.snapshot('test')
+  assert.equal(state.barLaughter[3], undefined)
+  assert.equal(state.players.drinker.barReaction, undefined)
+  for (const kind of ['barLaugh', 'hush', 'hushLoud', 'snicker', 'hushFinal']) {
+    assert.equal(events.filter(event => event.kind === kind).length, 1, kind)
+  }
+})

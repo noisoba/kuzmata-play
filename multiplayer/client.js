@@ -59,6 +59,7 @@ class SharedCity {
   pedestrians = new Map();
   visiblePedestrians = {};
   visibleTalgat = null;
+  laughCue = null;
   vehicles = new Map();
   claimedVehicles = new Map();
   input = zeroInput;
@@ -91,6 +92,7 @@ class SharedCity {
         vehicles: Object.fromEntries([...city.vehicles].map(([id, value]) => [id, { ...value }])),
         pedestrians: structuredClone(city.visiblePedestrians),
         talgat: structuredClone(city.visibleTalgat),
+        barAudience: city.barAudience(city.local?.interior),
       }),
     });
   }
@@ -235,6 +237,7 @@ class SharedCity {
     this.players.clear();
     this.pedestrians.clear();
     this.visibleTalgat = null;
+    this.laughCue = null;
     this.vehicles.clear();
     this.effects.length = 0;
     this.connecting = true;
@@ -316,6 +319,7 @@ class SharedCity {
           civilians: state.civilians ?? previous.civilians,
           guests: state.guests ?? previous.guests,
           talgat: state.talgat ?? previous.talgat,
+          barLaughter: state.barLaughter ?? previous.barLaughter,
         };
       } else {
         this.snapshot = state;
@@ -334,6 +338,10 @@ class SharedCity {
       if (effect.kind === "pool-sound") {
         if (this.local?.interior === effect.index) this.playPoolSound?.(effect.sound, effect.force);
         return;
+      }
+      if (effect.kind === "barLaugh") {
+        if (effect.index !== this.local?.interior) return;
+        this.laughCue = { ...effect, receivedAt: performance.now() };
       }
       if (effect.kind !== "collision") {
         if (effect.capture) this.sim.lastCapture = effect.capture;
@@ -638,6 +646,12 @@ class SharedCity {
     sim.blackedOut = local.blackedOut;
     sim.barOrder = local.order;
     sim.barReaction = local.barReaction;
+    const laughter = this.snapshot.barLaughter?.[local.interior];
+    const cue = this.laughCue;
+    const justStarted = cue?.index === local.interior && now - cue.receivedAt < 250;
+    sim.barLaughter = laughter ? {
+      ...laughter, sounded: laughter.sounded || (justStarted && cue.startedAt === laughter.startedAt),
+    } : justStarted ? { startedAt: cue.startedAt, sounded: true } : undefined;
     const encounter = this.snapshot.talgat;
     sim.talgatHP = encounter?.hp ?? 0;
     sim.talgatOfferAt = encounter?.offer?.id === this.room.sessionId ? encounter.offer.startedAt : undefined;
@@ -757,6 +771,18 @@ class SharedCity {
 
   barGuests(index) {
     return this.snapshot?.guests[index] ?? [];
+  }
+
+  barAudience(index) {
+    const laughter = this.snapshot?.barLaughter?.[index];
+    if (!laughter) return null;
+    const player = this.players.get(laughter.playerId);
+    if (!player || player.interior !== index) return null;
+    const reaction = player.barReaction;
+    return {
+      player, playerId: laughter.playerId, elapsed: this.sim.time - laughter.startedAt,
+      guest: reaction?.key === "hush" ? reaction.guest : -1,
+    };
   }
 
   cueAtTable(index) {

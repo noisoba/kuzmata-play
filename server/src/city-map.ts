@@ -23,7 +23,8 @@ interface MapModule {
 export async function loadCityMap(): Promise<CityMap> {
   const data = await readFile(new URL('../.generated/city.json', import.meta.url), 'utf8')
   const map: MapData = JSON.parse(data)
-  if (map.mapVersion !== MAP_VERSION || !map.sidewalks?.length || !map.police || !map.talgat?.fans.length) {
+  if (map.mapVersion !== MAP_VERSION || !map.sidewalks?.length || !map.police || !map.talgat?.fans.length ||
+      !map.barReactions?.hushStart || !map.barReactions.cues.length) {
     throw new Error(`Карта должна быть из сборки KuzmaTA ${MAP_VERSION}. Повторите экспорт карты.`)
   }
   const terrain: MapModule = await import(new URL('../.generated/terrain.mjs', import.meta.url).href)

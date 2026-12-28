@@ -839,7 +839,36 @@ async function wreck(browser) {
   evidence.push({ scenario: 'shared vehicle fire and explosion with a personal WASTED outcome' });
 }
 
-const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck };
+async function barReaction(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  const c = await pageFor(browser);
+  await load(c.page, multiplayer);
+  await humanPress(a.page, 'e');
+  await a.page.locator('[data-item="beer"]').click();
+  const reaction = await waitState(b.page, 'the bar reacts to the other player ordering beer', data =>
+    data.effects.some(event => event.kind === 'barLaugh') && data.render.barAudience?.playerId === first.id);
+  assert.equal(at(reaction).intox, 0);
+  assert.equal(at(reaction).barReaction, undefined);
+  await start(c.page);
+  const late = await waitState(c.page, 'a late guest sees the reaction already in progress', data =>
+    data.render.barAudience?.playerId === first.id);
+  assert.equal(late.state.barLaughter[3].startedAt, reaction.state.barLaughter[3].startedAt);
+  assert.ok(!late.effects.some(event => event.kind === 'barLaugh'));
+  const [speaker, audience] = await Promise.all([a.page, b.page].map(page => waitState(page, 'all guests see the same hush', data =>
+    data.effects.some(event => event.kind === 'hushLoud') && data.render.barAudience?.guest >= 0)));
+  assert.equal(audience.render.barAudience.guest, speaker.render.barAudience.guest);
+  assert.equal(at(speaker).barReaction?.key, 'hush');
+  assert.equal(at(audience).barReaction, undefined);
+  await b.page.locator('#toast').filter({ hasText: 'Тише, бля!' }).waitFor({ state: 'visible', timeout: 1_500 });
+  await waitState(b.page, 'the reaction finishes for the whole bar', data =>
+    !data.state.barLaughter[3] && !data.render.barAudience);
+  evidence.push({ scenario: 'shared bar laughter, hush and late join without repeating the burp' });
+}
+
+const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck, 'bar-reaction': barReaction };
 
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
