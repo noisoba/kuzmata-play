@@ -193,6 +193,29 @@ async function walkTo(page, target, distance = 2.8) {
   }, 24_000);
 }
 
+async function walkWaypoints(page, points) {
+  await whileHeld(page, ['w'], async () => {
+    for (const [x, z] of points) {
+      const target = { x, z };
+      const initial = at(await state(page));
+      await until(`walk toward ${x},${z}`, async () => {
+        const data = await state(page);
+        const player = at(data);
+        if (near(player, target) < 0.55) return true;
+        const heading = Math.atan2(player.x - x, player.z - z);
+        const delta = angleDelta(heading, data.render.cameraYaw);
+        if (Math.abs(delta) > 0.012) await page.evaluate(turn => {
+          const canvas = document.querySelector('#world canvas');
+          const steps = Math.ceil(Math.abs(turn) / 0.6);
+          for (let step = 0; step < steps; step++) {
+            canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: turn / (0.005 * steps) }));
+          }
+        }, delta);
+      }, 8000 + near(initial, target) * 470);
+    }
+  });
+}
+
 function scene(data) {
   return Object.fromEntries(Object.entries(data.state.vehicles).map(([id, vehicle]) => [id, {
     x: Number(vehicle.x.toFixed(3)), z: Number(vehicle.z.toFixed(3)), yaw: Number(vehicle.yaw.toFixed(3)),
@@ -911,8 +934,59 @@ async function poolFinish(browser) {
   evidence.push({ scenario: 'spectator enters after the break and both see Gio win the match', shots: 2 });
 }
 
+async function phoboRoute(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  const second = await join(b.page);
+  assert.equal(at(first).interior, 3);
+  assert.equal(at(second).interior, 4);
+  await humanPress(a.page, 'q');
+  await a.page.locator('#center-route').click();
+  for (const [item, completed] of [['beer', data => at(data).stats.drinks === 1],
+    ['beer', data => at(data).stats.drinks === 2], ['fish', data => at(data).fish]]) {
+    await humanPress(a.page, 'e');
+    await a.page.locator(`[data-item="${item}"]`).click();
+    await waitState(a.page, `Poddon serves ${item}`, completed);
+  }
+  const orders = await waitState(b.page, 'the observer sees both Poddon orders and personal intoxication', data =>
+    at(data, first.id).beer && at(data, first.id).fish && at(data, first.id).intox > 40);
+  assert.equal(at(orders).intox, 0);
+  assert.equal(at(orders).score, 0);
+  await whileHeld(a.page, ['s'], () => waitState(a.page, 'the diner reaches the Poddon door', data =>
+    at(data).interaction?.type === 'leaveBar'));
+  await humanPress(a.page, 'e');
+  await waitState(a.page, 'the diner leaves Poddon through its street door', data => at(data).interior === null);
+
+  await walkWaypoints(a.page, [[640, 588], [624, 602], [626, 606], [646, 628], [694, 682], [710, 702],
+    [928, 700], [966, 746], [982, 760], [981.51, 761.94]]);
+  await waitState(a.page, 'the diner reaches the PhoBo street entrance', data =>
+    at(data).interaction?.type === 'bar' && at(data).interaction?.index === 4);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the observer sees the diner arrive in PhoBo', data =>
+    at(data, first.id).interior === 4 && data.render.players[first.id]);
+  await walkTo(a.page, { x: 1560, z: 3 }, 0.35);
+  await walkTo(a.page, { x: 1560, z: -4.5 }, 0.4);
+  const before = await waitState(a.page, 'the upstairs PhoBo counter accepts an order', data =>
+    at(data).interaction?.type === 'order' && at(data).intox > 0);
+  assert.equal(at(before).score, 0);
+
+  for (const meals of [2, 3]) {
+    await humanPress(a.page, 'e');
+    await a.page.locator('[data-item="pho"]').click();
+    await waitState(a.page, `PhoBo completes order number ${meals - 1}`, data =>
+      at(data).cucumber && at(data).stats.meals === meals && at(data).intox === 0 && at(data).score === 500);
+  }
+  const finish = await waitState(b.page, 'the observer sees the completed route and keeps a separate score', data =>
+    at(data, first.id).cucumber && at(data, first.id).score === 500 && at(data, first.id).stats.meals === 3);
+  assert.equal(at(finish).score, 0);
+  assert.equal(at(finish).cucumber, false);
+  assert.equal((await state(a.page)).effects.filter(event => event.text?.includes('+500 очков')).length, 1);
+  evidence.push({ scenario: 'Poddon to PhoBo through real city input with one achievement award', points: 500, intoxBeforePho: at(before).intox });
+}
+
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
-  'bar-reaction': barReaction, 'pool-finish': poolFinish };
+  'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute };
 
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
