@@ -151,8 +151,9 @@ async function stop(observer, vehicleId = 'tesla-1') {
 }
 
 async function impact(first, second, label, predicate) {
-  const event = await wait(label, () => first.effects.find(predicate));
-  await wait(`shared ${label}`, () => second.effects.some(effect => predicate(effect) && distance(effect, event) < 0.001));
+  const isImpact = effect => effect.kind === 'collision' && predicate(effect);
+  const event = await wait(label, () => first.effects.find(isImpact));
+  await wait(`shared ${label}`, () => second.effects.some(effect => isImpact(effect) && distance(effect, event) < 0.001));
   evidence.push({ scenario: label, event });
   if (label === 'moped hits Tesla') {
     evidenceFrames.impact = structuredClone([first, second].map(observer => ({

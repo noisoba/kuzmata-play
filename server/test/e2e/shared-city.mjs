@@ -390,10 +390,12 @@ async function stopCar(page, id) {
 }
 
 async function sameImpact(source, witness, label, fromTick, predicate) {
-  const first = await waitState(source, label, data => data.effects.some(effect => effect.tick >= fromTick && predicate(effect)));
-  const effect = first.effects.find(effect => effect.tick >= fromTick && predicate(effect));
+  const isImpact = effect => effect.kind === 'collision' && predicate(effect);
+  const sinceStart = effect => effect.tick >= fromTick && isImpact(effect);
+  const first = await waitState(source, label, data => data.effects.some(sinceStart));
+  const effect = first.effects.find(sinceStart);
   await waitState(witness, `observer sees ${label}`, data => {
-    return data.effects.some(event => predicate(event) && near(event, effect) < 0.01);
+    return data.effects.some(event => isImpact(event) && near(event, effect) < 0.01);
   });
   return effect;
 }
