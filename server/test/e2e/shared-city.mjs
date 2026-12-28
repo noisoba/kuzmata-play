@@ -620,6 +620,80 @@ async function street(browser) {
   evidence.push({ scenario: 'shared street pedestrian, knockout and late join', target });
 }
 
+async function whileTouchPressed(page, selector, action, stickY = 0) {
+  await page.bringToFront();
+  await page.locator(selector).waitFor({ state: 'visible' });
+  const pointerId = 24;
+  await page.evaluate(({ selector, pointerId, stickY }) => {
+    const element = document.querySelector(selector);
+    const box = element.getBoundingClientRect();
+    element.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, pointerId, pointerType: 'touch', button: 0, buttons: 1,
+      clientX: box.left + box.width / 2, clientY: box.top + box.height * (0.5 + stickY),
+    }));
+  }, { selector, pointerId, stickY });
+  try {
+    return await action();
+  } finally {
+    await page.evaluate(pointerId => window.dispatchEvent(new PointerEvent('pointerup', { pointerId, pointerType: 'touch' })), pointerId);
+  }
+}
+
+async function turnCamera(page) {
+  await page.bringToFront();
+  await page.evaluate(() => document.querySelector('#world canvas').dispatchEvent(new WheelEvent('wheel', {
+    bubbles: true, cancelable: true, deltaX: 115, deltaY: 45,
+  })));
+}
+
+async function controls(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const url = new URL(multiplayer);
+  url.searchParams.set('touch', '1');
+  await load(a.page, url.href);
+  await start(a.page);
+  const first = await waitState(a.page, 'the first player is on foot', data => at(data) && data.render.players[data.id]);
+  await load(b.page, url.href);
+  await start(b.page);
+  const second = await waitState(b.page, 'the second player has their own foot camera', data => at(data) && Number.isFinite(data.render.viewYaw));
+  const initialCamera = (await state(a.page)).render.viewYaw;
+  await turnCamera(a.page);
+  await waitState(a.page, 'foot camera turns with horizontal scroll', data => Math.abs(angleDelta(data.render.viewYaw, initialCamera)) > 0.3);
+  assert.ok(Math.abs(angleDelta((await state(b.page)).render.viewYaw, second.render.viewYaw)) < 0.1);
+  await humanPress(a.page, 'c');
+  await waitState(a.page, 'foot camera recenters', data => Math.abs(angleDelta(data.render.viewYaw, at(data).yaw)) < 0.08);
+
+  await whileTouchPressed(a.page, '#stick', () => waitState(a.page, 'touch stick moves a player', data =>
+    near(at(data), at(first)) > 0.24), -0.25);
+  const stopped = await waitState(a.page, 'lifting the finger releases foot input', data => at(data).moving < 0.08);
+  assert.ok(near(at(stopped), at(first)) < 2);
+
+  await a.page.locator('#interact').click();
+  await waitState(a.page, 'the screen action seats the driver', data => at(data).seat === 'driver' && at(data).vehicleId === 'tesla-1');
+  await b.page.bringToFront();
+  await b.page.locator('#interact').click();
+  await waitState(b.page, 'the screen action seats the passenger', data => at(data).seat === 'passenger' && at(data).vehicleId === 'tesla-1');
+  const aligned = data => Math.abs(angleDelta(data.render.viewYaw, ride(data, 'tesla-1').yaw)) < 0.08;
+  const passengerCamera = (await waitState(b.page, 'passenger camera settles after boarding', aligned)).render.viewYaw;
+  const driverCamera = (await waitState(a.page, 'driver camera settles after boarding', aligned)).render.viewYaw;
+  await turnCamera(a.page);
+  await waitState(a.page, 'vehicle camera orbits from the driver seat', data => Math.abs(angleDelta(data.render.viewYaw, driverCamera)) > 0.3);
+  assert.ok(Math.abs(angleDelta((await state(b.page)).render.viewYaw, passengerCamera)) < 0.1);
+  await humanPress(a.page, 'c');
+  await waitState(a.page, 'vehicle camera recenters', data => Math.abs(angleDelta(data.render.viewYaw, driverCamera)) < 0.1);
+
+  await a.page.locator('#horn').click();
+  await waitState(b.page, 'the passenger receives the horn triggered by the screen button', data => data.effects.some(effect => effect.kind === 'horn'));
+  await whileTouchPressed(a.page, '[data-input="gas"]', () => waitState(b.page, 'the touchscreen throttle drives both seats forward', data =>
+    ride(data, 'tesla-1').speed > 2.8));
+  await whileTouchPressed(a.page, '[data-input="brake"]', () => waitState(b.page, 'holding the touchscreen brake changes to reverse', data =>
+    ride(data, 'tesla-1').speed < -1));
+  await waitState(b.page, 'lifting the finger releases reverse throttle', data => ride(data, 'tesla-1').throttle === 0);
+  await capture([a.page, b.page], 'touch-and-cameras');
+  evidence.push({ scenario: 'touch controls, shared drive and independent foot and vehicle cameras' });
+}
+
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
   const exited = once(city, 'exit');
@@ -629,7 +703,7 @@ async function stopPair(city) {
 
 export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, scenario, artifacts } = {}) {
   const externalOrigin = process.env.KUZMATA_ORIGIN;
-  const scenarios = { venues, portals: portal, street };
+  const scenarios = { venues, portals: portal, street, controls };
   assert([smoke, soloOnly, scenario].filter(Boolean).length <= 1, 'Choose one scenario selector');
   assert(!scenario || Object.hasOwn(scenarios, scenario), 'Choose a supported scenario');
   const normalLayout = soloOnly || smoke;
@@ -642,7 +716,7 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
 
   let pair;
   const ownsBrowser = !browser;
-  const layout = scenario ?? (normalLayout ? undefined : 'fixture');
+  const layout = normalLayout || scenario === 'controls' ? undefined : scenario ?? 'fixture';
   try {
     if (loopback) {
       const { createBrowserLoopback, loopbackOrigin } = await import('./browser-loopback.mjs');
@@ -693,8 +767,8 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
         for (const [name, run] of Object.entries(scenarios)) {
           if (pair) {
             await stopPair(pair);
-            pair = await launchPair(`./layout-${name}.json`);
-          } else await browserLoopback.selectCity(name);
+            pair = await launchPair(name === 'controls' ? undefined : `./layout-${name}.json`);
+          } else await browserLoopback.selectCity(name === 'controls' ? undefined : name);
           await run(browser);
           for (const context of contexts) await context.close();
         }
@@ -724,7 +798,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       loopback: process.argv.includes('--browser-loopback'),
       soloOnly: process.argv.includes('--solo'),
       smoke: process.argv.includes('--smoke'),
-      scenario: ['venues', 'portals', 'street'].find(name => process.argv.includes(`--${name}`)),
+      scenario: ['venues', 'portals', 'street', 'controls'].find(name => process.argv.includes(`--${name}`)),
     });
   } finally {
     if (output) console.log('Chromium', process.argv.includes('--browser-loopback') ? 'loopback' : 'HTTP/WS', resolve(output, 'shared-city.json'));

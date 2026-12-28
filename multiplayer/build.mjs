@@ -71,7 +71,7 @@ const entryHooks = [
   ["a1.disabled=!1;let[n,a]=await Promise.all", "a1.disabled=!!sharedCity;let[n,a]=await Promise.all"],
   ["import(`./simulation-3mzWs_T5.js`).then(e=>e.t)", "import(`./simulation-3mzWs_T5.js`).then(e=>[e.Simulation,e.i,e.sharedAttacks])"],
   ["async([{Simulation:e},{default:n}])=>(await n.init(),new e(c0,!t))",
-    "async([[e,vehicleDimensions,attacks],{default:n}])=>{await n.init();const sim=new e(c0,!t);sharedCity?.attach(sim,{vehicleDimensions,groundAt:(x,z)=>Ot({x,z}),groundPose:Le,attacks,clearActions:()=>C1.clearActions(!0),onRelocate:inside=>{W1=[];G1=-1;Q(`world`).animate([{opacity:inside?.2:.04},{opacity:1}],{duration:inside?250:340,easing:`ease-out`});},onReadyForPho:()=>{if(z1?.quest)S0();}});return sim;}"],
+    "async([[e,vehicleDimensions,attacks],{default:n}])=>{await n.init();const sim=new e(c0,!t);sharedCity?.attach(sim,{vehicleDimensions,groundAt:(x,z)=>Ot({x,z}),groundPose:Le,attacks,viewYaw:()=>M1?.listenerYaw,clearActions:()=>C1.clearActions(!0),onRelocate:inside=>{W1=[];G1=-1;Q(`world`).animate([{opacity:inside?.2:.04},{opacity:1}],{duration:inside?250:340,easing:`ease-out`});},onReadyForPho:()=>{if(z1?.quest)S0();}});return sim;}"],
   ["C1.reset(),z1?.quest?", "C1.reset(),sharedCity?.connect(),sharedCity?void 0:z1?.quest?"],
   ["let n=R1>=L1;if(n){", "let n=R1>=L1;if(sharedCity){sharedCity.frame(t,C1.active(),()=>C1.read());}else if(n){"],
   ["($.switchWeapon(),N0())", "(sharedCity?sharedCity.combatAction(`weapon`):$.switchWeapon(),N0())"],

@@ -85,6 +85,7 @@ class SharedCity {
       effects: () => structuredClone(city.effects),
       rendered: () => ({
         cameraYaw: city.sim?.footCameraYaw,
+        viewYaw: city.viewYaw?.(),
         players: Object.fromEntries([...city.players].filter(([, value]) => value.interior === city.local?.interior)),
         vehicles: Object.fromEntries([...city.vehicles].map(([id, value]) => [id, { ...value }])),
         pedestrians: structuredClone(city.visiblePedestrians),
@@ -196,7 +197,7 @@ class SharedCity {
     wardrobe.hidden = false;
   }
 
-  attach(sim, { vehicleDimensions, groundAt, groundPose, clearActions, onRelocate, onReadyForPho, attacks }) {
+  attach(sim, { vehicleDimensions, groundAt, groundPose, clearActions, onRelocate, onReadyForPho, attacks, viewYaw }) {
     this.sim = sim;
     this.vehicleDimensions = vehicleDimensions;
     this.groundAt = groundAt;
@@ -205,6 +206,7 @@ class SharedCity {
     this.onRelocate = onRelocate;
     this.onReadyForPho = onReadyForPho;
     this.attacks = attacks;
+    this.viewYaw = viewYaw;
     sim.sharedCity = this;
     sim.mode = "foot";
     sim.monsters = [];
