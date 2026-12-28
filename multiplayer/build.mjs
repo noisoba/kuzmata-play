@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
@@ -10,7 +10,18 @@ const gameAssets = ["assets", "audio", "models", "textures", "credits.txt", "fav
 const entry = "assets/main-CL5HnG-Q.js";
 const renderer = "assets/render-BbNimlkv.js";
 const simulation = "assets/simulation-3mzWs_T5.js";
+const patchedAssets = new Set([entry, renderer, simulation].map(path => resolve(project, path)));
 const sdkDirectory = "node_modules/@colyseus/sdk/dist";
+
+async function publishDirectory(staged, output) {
+  await mkdir(output, { recursive: true });
+  const entries = await readdir(staged, { withFileTypes: true });
+  await Promise.all(entries.map(item => {
+    const source = resolve(staged, item.name);
+    const target = resolve(output, item.name);
+    return item.isDirectory() ? publishDirectory(source, target) : rename(source, target);
+  }));
+}
 
 function replaceOnce(source, marker, replacement) {
   const offset = source.indexOf(marker);
@@ -176,21 +187,33 @@ const patchedSimulation = replaceOnce(simulationSource,
   '\nexport { Ot as sharedAttacks };\n';
 
 await mkdir(destination, { recursive: true });
-await Promise.all(gameAssets.map((path) => cp(resolve(project, path), resolve(destination, path), { recursive: true })));
-await Promise.all([
-  writeFile(resolve(destination, "index.html"), html),
-  writeFile(resolve(destination, entry), patchedEntry),
-  writeFile(resolve(destination, renderer), patchedRenderer),
-  writeFile(resolve(destination, simulation), patchedSimulation),
-  copyFile(resolve(project, "multiplayer/camera.js"), resolve(destination, "assets/shared-city-camera.js")),
-  copyFile(resolve(project, "multiplayer/client.js"), resolve(destination, "assets/shared-city-client.js")),
-  writeFile(resolve(destination, "assets/shared-city-config.js"),
-    `export const defaultServer = ${JSON.stringify(process.env.KUZMATA_PUBLIC_SERVER ?? "")};\n`),
-  copyFile(resolve(project, "multiplayer/outfit.js"), resolve(destination, "assets/shared-city-outfit.js")),
-  copyFile(resolve(project, "multiplayer/scene.js"), resolve(destination, "assets/shared-city-scene.js")),
-  copyFile(resolve(project, "multiplayer/styles.css"), resolve(destination, "assets/shared-city.css")),
-  copyFile(resolve(project, sdkDirectory, "colyseus.js"), resolve(destination, "assets/shared-city-sdk.js")),
-  copyFile(resolve(project, sdkDirectory, "colyseus.js.map"), resolve(destination, "assets/colyseus.js.map")),
-]);
+// A running server can keep reading the previous files until each replacement is complete.
+const staged = await mkdtemp(resolve(destination, ".build-"));
+try {
+  await Promise.all(gameAssets.map(path => cp(resolve(project, path), resolve(staged, path), {
+    recursive: true,
+    filter: source => !patchedAssets.has(source),
+  })));
+  await Promise.all([
+    writeFile(resolve(staged, "index.html"), html),
+    writeFile(resolve(staged, entry), patchedEntry),
+    writeFile(resolve(staged, renderer), patchedRenderer),
+    writeFile(resolve(staged, simulation), patchedSimulation),
+    writeFile(resolve(staged, "assets/shared-city-config.js"),
+      `export const defaultServer = ${JSON.stringify(process.env.KUZMATA_PUBLIC_SERVER ?? "")};\n`),
+    ...[
+      ["multiplayer/camera.js", "assets/shared-city-camera.js"],
+      ["multiplayer/client.js", "assets/shared-city-client.js"],
+      ["multiplayer/outfit.js", "assets/shared-city-outfit.js"],
+      ["multiplayer/scene.js", "assets/shared-city-scene.js"],
+      ["multiplayer/styles.css", "assets/shared-city.css"],
+      [`${sdkDirectory}/colyseus.js`, "assets/shared-city-sdk.js"],
+      [`${sdkDirectory}/colyseus.js.map`, "assets/colyseus.js.map"],
+    ].map(([source, path]) => copyFile(resolve(project, source), resolve(staged, path))),
+  ]);
+  await publishDirectory(staged, destination);
+} finally {
+  await rm(staged, { recursive: true, force: true });
+}
 
 console.log(`KuzmaTA 0.75 shared city: ${destination}`);
