@@ -14,28 +14,21 @@ npm start
 
 Для отдельного запуска бэкенда выполните `npm --prefix server ci` и `npm --prefix server start` из корня репозитория. При первом запуске сервер экспортирует карту из файлов фронта в корне репозитория. Другой каталог фронта можно указать через `KUZMATA_CLIENT`. Адрес и порт отдельного сервера задаются через `HOST` и `PORT`.
 
-## Деплой бэкенда
+## Деплой на виртуалку
 
-Запустите команду из корня репозитория. Нужны Node.js 24+ и настроенный SSH-ключ.
-
-```sh
-./server/scripts/deploy-backend.sh
-```
-
-Скрипт экспортирует карту из текущего checkout и передаёт серверные файлы по SSH на `root@46.28.65.210`. Другой SSH-адрес можно передать первым аргументом. На виртуалке нужны Docker, `curl` и `flock`. Перед заменой контейнера сборка проверяет TypeScript и запускает тесты мира. Скрипт проверяет `/city` нового контейнера и при ошибке запускает предыдущий. При замене контейнера текущие игровые сессии прерываются.
-
-Контейнер `kuzmata-backend` публикует порт `2567` на loopback виртуалки. Caddy получает HTTPS-сертификат для `kuzmata.mistapp.io` и проксирует HTTP и WebSocket. Конфигурация лежит в [deploy/Caddyfile](deploy/Caddyfile). Для первоначальной настройки Caddy запустите следующие команды. Виртуалка должна принимать подключения на портах 80 и 443.
+Запустите команду из корня репозитория. Нужны Node.js 24+, npm, SSH-ключ и запись о ключе виртуалки в `known_hosts`.
 
 ```sh
-ssh root@46.28.65.210 'install -d -m 755 /opt/kuzmata && install -m 644 /dev/stdin /opt/kuzmata/Caddyfile' < server/deploy/Caddyfile
-ssh root@46.28.65.210 docker run -d --name kuzmata-caddy --restart unless-stopped \
-  --log-driver local --network host \
-  --volume /opt/kuzmata/Caddyfile:/etc/caddy/Caddyfile:ro \
-  --volume kuzmata-caddy-data:/data --volume kuzmata-caddy-config:/config caddy:2-alpine
-curl -fsS https://kuzmata.mistapp.io/city
+./server/scripts/deploy.sh
 ```
 
-Публичный фронт получает адрес `https://kuzmata.mistapp.io` при локальной сборке релиза в `play/`. Для локального клиента адрес можно передать через `?multiplayer=1&server=https%3A%2F%2Fkuzmata.mistapp.io`. Публикация фронта описана в [корневом README](../README.md#deployment).
+Скрипт собирает фронт и экспортирует карту из текущего checkout. Он передаёт сборку и исходники бэкенда по SSH на `root@46.28.65.210`. Другой SSH-адрес можно передать первым аргументом. На виртуалке нужны Docker, `curl` и `flock`. Для первого запуска домен должен указывать на виртуалку, а Caddy нужны порты 80 и 443.
+
+Caddy отдаёт фронт из `/opt/kuzmata/www/current`, а запросы к `/city`, `/matchmake/*` и WebSocket передаёт на `127.0.0.1:2567`. Скрипт устанавливает [конфигурацию Caddy](deploy/Caddyfile) при первом деплое и пересоздаёт прокси при изменении этой конфигурации. Сертификаты хранятся в Docker volume `kuzmata-caddy-data`.
+
+Перед переключением скрипт проверяет TypeScript и запускает тесты мира. После переключения сверяет по HTTPS главную страницу, клиентский модуль и ответ `/city`. При ошибке восстанавливает предыдущий выпуск. При замене игрового контейнера текущие игровые сессии прерываются, а состояние общего города сбрасывается.
+
+После выкладки откройте <https://kuzmata.mistapp.io/> для соло и <https://kuzmata.mistapp.io/?multiplayer=1> в двух браузерных профилях. Оба игрока должны войти в один город и увидеть друг друга. Для автоматической проверки запустите `KUZMATA_ORIGIN=https://kuzmata.mistapp.io npm run smoke` из корня.
 
 ## Маршрут
 

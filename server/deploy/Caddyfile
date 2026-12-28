@@ -1,3 +1,17 @@
 kuzmata.mistapp.io {
-	reverse_proxy 127.0.0.1:2567
+	@city path /city /matchmake/*
+	handle @city {
+		reverse_proxy 127.0.0.1:2567
+	}
+
+	@websocket header Upgrade websocket
+	handle @websocket {
+		reverse_proxy 127.0.0.1:2567
+	}
+
+	handle {
+		root * /srv/kuzmata/current
+		header Cache-Control "no-cache"
+		file_server
+	}
 }

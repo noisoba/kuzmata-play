@@ -12,20 +12,13 @@ To build the static client separately, run `npm ci` and then `npm run build`. Th
 
 ## Deployment
 
-GitHub Pages serves the root of `main`. The [public home page](https://noisoba.github.io/kuzmata-play/) links to the prebuilt client in `play/`, which connects to the [game server](https://kuzmata.mistapp.io/city) on the VM.
-
-Build the Pages release locally from the repository root with Node.js 24+.
+Run the release script from the repository root with Node.js 24+ and SSH access to the VM.
 
 ```sh
-npm ci
-KUZMATA_PUBLIC_SERVER=https://kuzmata.mistapp.io npm run build -- play
+./server/scripts/deploy.sh
 ```
 
-Commit the updated `play/` alongside the frontend changes and merge into `main`. The existing **pages build and deployment** run publishes the files. After it succeeds, open the public home page and start a solo game. Then open **Общий город** in two separate browser contexts. Both players should enter the same city and see each other without a `server` query parameter.
-
-Deploy backend changes with `./server/scripts/deploy-backend.sh`. Before publishing the frontend, compare the protocol and map versions it expects with the response from `/city`. If either version changes, coordinate the two releases because the client rejects an incompatible server. [Backend deployment](server/README.md#деплой-бэкенда)
-
-To preview the Pages layout locally, serve the repository root over HTTP and open its home page.
+The script deploys the current checkout to [kuzmata.mistapp.io](https://kuzmata.mistapp.io/). The home page starts solo mode, and **Общий город** opens multiplayer on the same origin. Releases run from a developer's computer and require no GitHub job. See [server deployment](server/README.md#деплой-на-виртуалку) for host setup and verification.
 
 ## Playing
 
