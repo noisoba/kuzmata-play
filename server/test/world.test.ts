@@ -513,3 +513,29 @@ test('portal objectives track nearby fights, defense reinforcements, and both le
   assert.equal(portals.task.leg, 0)
   assert.deepEqual(portals.snapshot().owned, [0, 1, 2, 4])
 })
+
+test('a guest counters the attacker and another guest reports the fight personally', async () => {
+  const map = await loadCityMap()
+  const notices: string[][] = []
+  const world = new CityWorld(map, undefined, { spawns: [
+    { ...point(1442.3, -0.65, -2.54), interior: 1 },
+    { ...point(1440.8, 1), interior: 1 },
+  ] }, (ids, event) => { if (event.text === 'Посетитель вызвал полицию') notices.push(ids) })
+  world.join('attacker')
+  world.join('observer')
+  run(world, 12, { attacker: { hit: true, yaw: -2.54 } })
+  world.input('attacker', {})
+  const hurt = world.snapshot('same')
+  const guest = hurt.guests[1].find(guest => guest.poolPlayer?.name === 'Лука')!
+  assert.equal(guest.hp, 2)
+  assert.ok(hurt.guests[1].some(other => other.id !== guest.id && other.callAt !== undefined))
+  run(world, 64)
+  const counter = world.snapshot('same')
+  assert.ok(counter.players.attacker.barCounterHit)
+  assert.ok(counter.players.attacker.energy < 95)
+  assert.equal(counter.players.observer.energy, 100)
+  run(world, 145)
+  assert.equal(world.snapshot('same').players.attacker.wanted, 1)
+  assert.equal(world.snapshot('same').players.observer.wanted, 0)
+  assert.deepEqual(notices, [['attacker']])
+})

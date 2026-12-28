@@ -112,7 +112,9 @@ export function updateSharedCityActors(view, city, dt, sceneTools) {
     const attack = city.attackTimer(pose, time);
     const roll = Math.max(0, pose.rollUntil - time);
     const weapon = pose.weapon === "fists" ? undefined : pose.weapon;
-    avatar.update(dt, weapon ? 0 : attack, pose.attack?.side ?? 1, roll, 0);
+    const hit = pose.barCounterHit;
+    const stagger = hit && time - hit.time < 0.35 ? { elapsed: time - hit.time, side: hit.side, fall: 0 } : undefined;
+    avatar.update(dt, weapon ? 0 : attack, pose.attack?.side ?? 1, roll, 0, stagger);
     avatar.poseWeapon(weapon, attack && pose.attack ? time - pose.attack.started : 0, false, 0);
     const { order } = pose;
     const progress = order ? (city.sim.time - order.startedAt) / sceneTools.menu[order.key].duration : 0;
@@ -128,9 +130,16 @@ export function updateBarGuests(people, records) {
     Object.assign(guest.position, pose);
     guest.floor = state.floor;
     guest.hp = state.hp;
+    const { fightAt, callAt, counter, hitSide = 1 } = state;
+    guest.fight = state.hp && (fightAt !== undefined || callAt !== undefined) ? {
+      response: fightAt === undefined ? "cover" : "defend",
+      startedAt: fightAt ?? callAt - 3.3,
+      callAt,
+    } : undefined;
+    guest.counterattack = counter;
     if (state.hitAt !== undefined && guest.hurt?.time !== state.hitAt) {
-      guest.hurt = { time: state.hitAt, side: 1, from: pose };
-      if (!state.hp) guest.down = { time: state.hitAt, side: 1, origin: pose, tip: pose, landing: pose, full: false };
+      guest.hurt = { time: state.hitAt, side: hitSide, from: pose };
+      if (!state.hp) guest.down = { time: state.hitAt, side: hitSide, origin: pose, tip: pose, landing: pose, full: false };
     }
   }
 }

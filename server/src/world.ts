@@ -86,6 +86,8 @@ interface Player extends Pose, Outfit, Visit {
   previousWeapon?: Weapon
   barReaction?: { key: 'beer' | 'khinkali'; startedAt: number } |
     { key: 'hush'; startedAt: number; guest: number; turn: number }
+  barFight?: { index: number; lastHitAt: number; caller?: number; reported: boolean }
+  barCounterHit?: { time: number; side: number }
 }
 
 type BodySide = 'front' | 'rear' | 'left' | 'right'
@@ -162,7 +164,11 @@ interface BarGuest extends Pose {
   hp: number
   floor: number
   hitAt?: number
+  hitSide?: number
+  fightAt?: number
+  callAt?: number
   counterAt?: number
+  counter?: { startAt: number; side: number; resolved: boolean }
   target?: string
   poolPlayer?: { name: string; skill: string }
 }
@@ -709,8 +715,7 @@ export class CityWorld {
     const weapon = swing.weapon
     const params = rules.attacks[weapon]
     const armed = weapon === 'rifle' || weapon === 'pistol'
-    const audience = player.interior === null ? this.#streetAudience(player, 80) :
-      [...this.#players].filter(([, actor]) => actor.interior === player.interior).map(([id]) => id)
+    const audience = player.interior === null ? this.#streetAudience(player, 80) : this.#barAudience(player.interior)
     if (armed) this.playerEvent(audience, { kind: 'gunshot', weapon, origin: { x: player.x, z: player.z } })
     if (player.interior !== null) {
       const index = player.interior
@@ -722,10 +727,28 @@ export class CityWorld {
       if (guest) {
         guest.hp = Math.max(0, guest.hp - params.damage)
         guest.hitAt = context.time
+        guest.hitSide = player.attackSide
         guest.target = guest.hp ? id : undefined
+        guest.fightAt = guest.hp ? guest.fightAt ?? context.time : undefined
+        guest.counter = undefined
         guest.counterAt = context.time + 0.65
+        let fight = player.barFight
+        if (!fight || fight.index !== index || (fight.caller === undefined && context.time - fight.lastHitAt >= 4)) {
+          fight = player.barFight = { index, lastHitAt: context.time, reported: false }
+        }
+        fight.lastHitAt = context.time
+        if (!fight.reported && fight.caller === undefined) {
+          const witnesses = this.#guests[index].filter(other => other !== guest && other.hp && !other.target &&
+            other.id > 0 && other.callAt === undefined && Math.abs(guest.floor - other.floor) < 0.82 && distance(guest, other) < 11)
+            .sort((left, right) => distance(guest, right) - distance(guest, left))
+          if (witnesses.length >= 2) {
+            const caller = witnesses[0]
+            caller.callAt = context.time + 3.3
+            fight.caller = caller.id
+          }
+        }
         if (!guest.hp) player.stats.people++
-        player.energy = Math.max(0, player.energy - params.energy)
+        if (!armed) player.energy = Math.max(0, player.energy - 2)
       }
       if (!armed) this.playerEvent(audience, { kind: 'hit', weapon, impact: Boolean(guest), position: { x: player.x, z: player.z } })
       return
@@ -798,26 +821,60 @@ export class CityWorld {
   }
 
   #stepGuests(time: number) {
+    for (const [id, player] of this.#players) {
+      const fight = player.barFight
+      if (fight?.caller === undefined) continue
+      const caller = this.#guests[fight.index][fight.caller]
+      if (!caller.hp || caller.callAt === undefined) {
+        caller.callAt = undefined
+        fight.caller = undefined
+      } else if (time >= caller.callAt) {
+        fight.caller = undefined
+        fight.reported = true
+        if (this.tick >= player.recoverUntil) {
+          this.#reportViolation(player, 'streetFight', this.map.interiors[fight.index])
+          this.playerEvent([id], { kind: 'notice', text: 'Посетитель вызвал полицию' })
+        }
+      }
+    }
     for (const [index, guests] of this.#guests.entries()) {
       for (const guest of guests) {
+        if (guest.callAt !== undefined && time >= guest.callAt + 1.55) guest.callAt = undefined
         const id = guest.target
-        if (!guest.hp || !id || (guest.counterAt ?? Infinity) > time) continue
+        if (!guest.hp || !id) continue
         const player = this.#players.get(id)
         if (!player || player.interior !== index || distance(guest, player) > 6) {
           guest.target = undefined
+          guest.fightAt = undefined
+          guest.counter = undefined
           continue
         }
         const gap = distance(guest, player)
+        const counter = guest.counter
+        if (counter) {
+          const elapsed = time - counter.startAt
+          if (!counter.resolved && elapsed >= 0.13) {
+            counter.resolved = true
+            const hit = gap < 1.45 && Math.abs(guest.floor - this.map.interiorHeight(index, player)) < 0.6 &&
+              Math.abs(angle(yawTo(guest, player) - guest.yaw)) <= 0.95 && this.tick >= player.rollUntil
+            this.playerEvent(this.#barAudience(index), { kind: 'hit', weapon: 'fists', impact: hit })
+            if (hit) {
+              player.barCounterHit = { time, side: counter.side }
+              player.energy = Math.max(0, player.energy - 7)
+              if (!player.energy) this.#resetAfterOutcome(id, player, 'wasted', 'Кузьма вырубился · −60 очков', 60)
+            }
+          }
+          if (elapsed >= 0.34) guest.counter = undefined
+          continue
+        }
+        if ((guest.counterAt ?? Infinity) > time) continue
         guest.yaw = yawTo(guest, player)
         if (gap > 1.25) {
           const spot = offset(guest, 0, -SIMULATION_STEP * 2.58)
           if (clearInterior(this.map, index, guest, spot)) Object.assign(guest, spot, { floor: this.map.interiorHeight(index, spot) })
         } else {
           guest.counterAt = time + 1.15
-          if (this.tick < player.rollUntil) continue
-          player.energy = Math.max(0, player.energy - 7)
-          this.playerEvent([id], { kind: 'hit', weapon: 'fists', impact: true })
-          if (!player.energy) this.#resetAfterOutcome(id, player, 'wasted', 'Кузьма вырубился · −60 очков', 60)
+          guest.counter = { startAt: time, side: guest.id % 2 ? 1 : -1, resolved: false }
         }
       }
     }
@@ -839,7 +896,8 @@ export class CityWorld {
     if (nearbyPlace(this.map, player)?.type !== 'pool') return
     if (payload.type === 'poolStart') {
       const guest = this.#guests[index]?.find(guest => guest.poolPlayer?.name === payload.opponent)
-      if (guest?.hp === 0) return
+      if (guest?.poolPlayer && !table.continuing(guest.poolPlayer.name) &&
+          (!guest.hp || guest.target || guest.callAt !== undefined)) return
       const name = this.map.talgat?.name
       if (index === 1 && name && payload.opponent === name && !table.continuing(name) &&
           (!player.talgatPoolVisit || !this.#talgat?.available)) return
@@ -874,7 +932,7 @@ export class CityWorld {
   }
 
   #canLaugh(index: number, guest: BarGuest) {
-    return guest.id > 0 && guest.hp > 0 && !guest.target &&
+    return guest.id > 0 && guest.hp > 0 && !guest.target && guest.callAt === undefined &&
       Math.abs(guest.floor - this.map.interiors[index].counterHeight) < 0.82
   }
 
@@ -997,6 +1055,7 @@ export class CityWorld {
     Object.assign(player, pose, { interior })
     this.#resetMotion(player)
     player.barReaction = undefined
+    player.barCounterHit = undefined
     player.sceneVersion++
   }
 
@@ -1424,6 +1483,7 @@ export class CityWorld {
 
   #resetAfterOutcome(id: string, player: Player, kind: 'busted' | 'wasted', text: string, penalty: number) {
     this.#talgat?.leave(id)
+    player.barFight = undefined
     this.#release(id, player)
     if (player.interior !== null) this.#tables.get(player.interior)?.release(id)
     const spawn = this.#outdoorLanding(this.#spawn, [0, 1.5, 3], [0, 1.5, -1.5]) ?? this.#spawn
@@ -1787,7 +1847,8 @@ export class CityWorld {
       pedestrians: this.#pedestrians.snapshot(this.map.height),
       talgat: this.#talgat?.snapshot(),
       civilians: [...this.#civilians.values()].map(({ suspect: _suspect, goal: _goal, ...pose }) => ({ ...pose, fight: pose.fight && { ...pose.fight } })),
-      guests: this.#guests.map(guests => guests.map(({ target: _target, ...guest }) => ({ ...guest }))),
+      guests: this.#guests.map(guests => guests.map(({ target: _target, counter, ...guest }) =>
+        ({ ...guest, counter: counter && { startAt: counter.startAt, side: counter.side } }))),
       barLaughter: Object.fromEntries([...this.#barLaughter].map(([index, { playerId, startedAt, played }]) => [index, {
         playerId, startedAt, sounded: played && this.tick / SIMULATION_HZ - startedAt < (this.map.barReactions?.laughEnds ?? 0),
       }])),
@@ -1815,6 +1876,7 @@ export class CityWorld {
         weaponDrop: player.interior === null && !player.vehicleId ? this.#reachableWeapon(player) : undefined,
         foodDrop: player.interior === null && !player.vehicleId ? this.#reachableFood(player) : undefined,
         barReaction: player.barReaction,
+        barCounterHit: player.barCounterHit,
         chaseX: quantize(player.chaseCenter.x), chaseZ: quantize(player.chaseCenter.z),
         searchTime: quantize(player.searchTime),
         arrestTicks: player.arrestTicks,

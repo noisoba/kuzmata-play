@@ -1218,9 +1218,30 @@ async function profile(browser) {
   evidence.push({ scenario: 'personal pause, profile, stats and local radio survive normal play and reload' });
 }
 
+async function barFight(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  await whileHeld(a.page, ['f'], () => waitState(b.page, 'the observer sees Luca hit and a guest preparing to call', data =>
+    data.state.guests[1].some(guest => guest.poolPlayer?.name === 'Лука' && guest.hp === 2) &&
+    data.state.guests[1].some(guest => guest.callAt !== undefined)));
+  const counter = await waitState(b.page, 'a visible counterattack affects only the attacker', data =>
+    at(data, first.id).barCounterHit && data.render.players[first.id]?.barCounterHit && at(data, first.id).energy < 95);
+  assert.equal(at(counter).energy, 100);
+  const reported = await waitState(b.page, 'the witness report raises only the attacker’s wanted level', data =>
+    at(data, first.id).wanted === 1);
+  assert.equal(at(reported).wanted, 0);
+  assert.ok(!reported.effects.some(event => event.text === 'Посетитель вызвал полицию'));
+  await waitState(a.page, 'the attacker receives the witness notice', data =>
+    data.effects.filter(event => event.text === 'Посетитель вызвал полицию').length === 1);
+  evidence.push({ scenario: 'shared bar fight and counterattack with an individual witness report' });
+}
+
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
   'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute, defense,
-  supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim, weapons, profile };
+  supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim, weapons, profile,
+  'bar-fight': barFight };
 const normalParkingScenarios = new Set(['controls', 'profile']);
 
 async function stopPair(city) {

@@ -647,6 +647,7 @@ class SharedCity {
     sim.blackedOut = local.blackedOut;
     sim.barOrder = local.order;
     sim.barReaction = local.barReaction;
+    sim.lastBarCounterHit = local.barCounterHit;
     const laughter = this.snapshot.barLaughter?.[local.interior];
     const cue = this.laughCue;
     const justStarted = cue?.index === local.interior && now - cue.receivedAt < 250;
