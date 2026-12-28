@@ -1802,6 +1802,7 @@ export class CityWorld {
         capColor: player.capColor, jacketColor: player.jacketColor, playerName: player.playerName,
         moving: quantize(Math.hypot(player.velocity.x, player.velocity.z) / (player.interior === null ? RUN_SPEED : 2.68), 100),
         interior: player.interior, sceneVersion: player.sceneVersion,
+        portalTask: { ...(player.interior === null ? this.#portals.focus(player) : this.#portals.task) },
         interaction: !player.vehicleId && !player.order && !player.blackedOut ? this.#interaction(player) : undefined,
         energy: quantize(player.energy), intox: quantize(player.intox), soberRate: player.soberRate, blackedOut: player.blackedOut,
         order: player.order && { key: player.order.key, startedAt: player.order.startedAt },

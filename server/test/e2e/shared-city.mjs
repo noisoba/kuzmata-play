@@ -985,8 +985,45 @@ async function phoboRoute(browser) {
   evidence.push({ scenario: 'Poddon to PhoBo through real city input with one achievement award', points: 500, intoxBeforePho: at(before).intox });
 }
 
+async function defense(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const c = await pageFor(browser);
+  await Promise.all([a.page, b.page, c.page].map(page => load(page, multiplayer)));
+  await start(a.page);
+  const first = await waitState(a.page, 'the first defender joins', data => data.id && at(data));
+  await start(b.page);
+  const second = await waitState(b.page, 'the second defender joins', data => data.id && at(data));
+  const initial = await waitState(b.page, 'the nearby defense appears in both player views', data =>
+    data.render.portalTask?.portal === 1 && data.render.portalTask.kind === 'defend' && at(data, first.id).portalTask.portal === 1);
+  assert.equal(initial.state.portals.task.portal, 0);
+  const original = initial.state.portals.guards.filter(guard => guard.portal === 1).map(guard => guard.id);
+  assert.equal(original.length, 3);
+  const wave = await whileHeld(a.page, ['f'], () => waitState(b.page, 'a second shared wave replaces the first', data =>
+    data.render.portalTask?.defending && data.state.portals.guards.filter(guard => guard.portal === 1).length === 4));
+  const reinforcements = wave.state.portals.guards.filter(guard => guard.portal === 1).map(guard => guard.id);
+  assert.ok(reinforcements.every(id => !original.includes(id)));
+  assert.ok(!wave.state.portals.owned.includes(1));
+  await start(c.page);
+  const late = await waitState(c.page, 'a late entrant sees the active defense and its current wave', data =>
+    data.render.portalTask?.portal === 1 && data.render.portalTask.defending);
+  assert.deepEqual(late.state.portals.guards.filter(guard => guard.portal === 1).map(guard => guard.id), reinforcements);
+  assert.ok(!late.effects.some(event => event.critterDeath || event.text?.includes('Подкрепление')));
+
+  await hold(b.page, ['f'], 3700);
+  await waitState(b.page, 'the second player takes part in the second wave', data =>
+    at(data).score >= 20 && data.state.portals.guards.filter(guard => guard.portal === 1).length <= 3);
+  const completed = await whileHeld(a.page, ['f'], () => waitState(a.page, 'clearing both waves captures the portal', data =>
+    data.state.portals.owned.includes(1) && at(data).score >= 140 && at(data, second.id).score >= 140, 25_000));
+  const watched = await waitState(c.page, 'the late entrant sees the capture', data => data.state.portals.owned.includes(1));
+  assert.equal(at(watched).score, 0);
+  assert.equal(at(completed).score + at(completed, second.id).score, 380);
+  assert.equal(watched.effects.filter(event => event.kind === 'capture').length, 1);
+  evidence.push({ scenario: 'two defense waves, late join and rewards for both contributors', combinedPoints: 380 });
+}
+
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
-  'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute };
+  'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute, defense };
 
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;

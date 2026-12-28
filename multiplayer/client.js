@@ -93,6 +93,7 @@ class SharedCity {
         pedestrians: structuredClone(city.visiblePedestrians),
         talgat: structuredClone(city.visibleTalgat),
         barAudience: city.barAudience(city.local?.interior),
+        portalTask: city.sim?.task,
       }),
     });
   }
@@ -661,7 +662,7 @@ class SharedCity {
     sim.collectedWeapons = new Set(local.weapons);
     sim.combo = local.combo;
     const { portals } = this.snapshot;
-    const objective = portals.task;
+    const objective = local.portalTask ?? portals.task;
     sim.task = objective;
     sim.ownedPortals = new Set(portals.owned);
     sim.monsters = portals.guards.filter(guard => guard.portal === objective.portal);

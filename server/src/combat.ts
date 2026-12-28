@@ -152,6 +152,21 @@ export class Portals {
     return this.#encounters.flatMap(encounter => encounter.guards.filter(guard => guard.hp > 0))
   }
 
+  focus(point: Point) {
+    let task = this.task
+    if (!this.#map.length) return task
+    let nearest = Math.min(12, distance(point, this.#map[task.portal]))
+    for (const encounter of this.#encounters) {
+      if (encounter.owned || !encounter.task || encounter.task === task) continue
+      const gap = distance(point, this.#map[encounter.index])
+      if (gap < nearest) {
+        task = encounter.task
+        nearest = gap
+      }
+    }
+    return task
+  }
+
   hit(id: string, guard: Guard, damage: number, source: Point, driving: boolean, context: PortalContext) {
     const encounter = this.#encounters.find(portal => portal.guards.includes(guard))
     if (!encounter?.task || encounter.owned || !guard.hp) return

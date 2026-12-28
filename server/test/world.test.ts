@@ -5,6 +5,8 @@ import type { CityEffect } from '../src/world.ts'
 import type { CityMap, Point, Pose, Route } from '../src/map.ts'
 import { distance } from '../src/map.ts'
 import { loadCityMap, MAP_VERSION } from '../src/city-map.ts'
+import { Portals } from '../src/combat.ts'
+import type { Fighter, PortalContext } from '../src/combat.ts'
 
 const waypoints = [
   { x: 14, z: 15, progress: 0, speed: 8 },
@@ -452,4 +454,62 @@ test('one beer starts a public reaction and hush cues arrive once for each visit
   for (const kind of ['barLaugh', 'hush', 'hushLoud', 'snicker', 'hushFinal']) {
     assert.equal(events.filter(event => event.kind === kind).length, 1, kind)
   }
+})
+
+test('portal objectives track nearby fights, defense reinforcements, and both legs of a route', async () => {
+  const { combat } = await loadCityMap()
+  const points = [0, 30, 60, 110, 80, 150].map(x => point(x, 0))
+  const portals = new Portals(points, combat!.guardOffsets)
+  const players = new Map<string, Fighter>()
+  const captures: Array<{ index: number; contributors: string[] }> = []
+  let waves = 0
+  const context: PortalContext = {
+    time: 0, tick: 0, players, clear: () => true, damage: () => {}, kill: () => {},
+    wave: () => waves++,
+    capture: (index, contributors) => captures.push({ index, contributors: [...contributors] }),
+  }
+  const visit = (id: string, index: number) => players.set(id, {
+    ...points[index], interior: null, vehicleId: '', blackedOut: false, rollUntil: 0, recoverUntil: 0,
+  })
+  const step = () => {
+    context.time++
+    context.tick += SIMULATION_HZ
+    portals.step(1 / SIMULATION_HZ, context)
+  }
+  const finishWave = (id: string, index: number) => {
+    const guards = portals.targets().filter(guard => guard.portal === index)
+    assert.ok(guards.length > 0)
+    for (const guard of guards) portals.hit(id, guard, guard.hp, players.get(id)!, false, context)
+    return guards.map(guard => guard.id)
+  }
+
+  visit('a', 0)
+  visit('b', 5)
+  step()
+  assert.equal(portals.task.portal, 0)
+  assert.equal(portals.focus(players.get('b')!).portal, 5)
+  finishWave('a', 0)
+  assert.deepEqual(portals.task, { portal: 1, kind: 'defend', leg: 0, defending: false })
+  visit('a', 1)
+  visit('b', 1)
+  step()
+  const firstWave = finishWave('a', 1)
+  assert.equal(waves, 1)
+  assert.equal(portals.task.defending, true)
+  assert.equal(captures.length, 1)
+  assert.equal(portals.targets().filter(guard => guard.portal === 1).length, 4)
+  assert.ok(finishWave('b', 1).every(id => !firstWave.includes(id)))
+  assert.deepEqual(captures[1], { index: 1, contributors: ['a', 'b'] })
+  assert.deepEqual(portals.task, { portal: 2, kind: 'route', leg: 0, defending: false })
+
+  visit('a', 2)
+  step()
+  finishWave('a', 2)
+  assert.deepEqual(portals.task, { portal: 4, kind: 'route', leg: 1, defending: false })
+  visit('a', 4)
+  step()
+  finishWave('a', 4)
+  assert.equal(portals.task.kind, 'capture')
+  assert.equal(portals.task.leg, 0)
+  assert.deepEqual(portals.snapshot().owned, [0, 1, 2, 4])
 })
