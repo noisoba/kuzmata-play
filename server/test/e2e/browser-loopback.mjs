@@ -14,7 +14,10 @@ export const loopbackOrigin = 'https://kuzmata.test';
 export async function createBrowserLoopback() {
   const map = await loadCityMap();
   const loadLayout = async name => JSON.parse(await readFile(new URL(name, import.meta.url), 'utf8'));
-  const [placement, trafficPlacement] = await Promise.all([loadLayout('./layout.json'), loadLayout('./layout-traffic.json')]);
+  const layouts = ['fixture', 'traffic', 'venues', 'portals', 'street', 'swat', 'talgat', 'arrest', 'escape', 'wreck',
+    'bar-reaction', 'pool-finish', 'pool-talgat', 'phobo-route', 'defense', 'portal-route',
+    'supertramp', 'buro', 'courier', 'reclaim', 'theft', 'weapons', 'rifle', 'bar-fight'];
+  const placements = await Promise.all(layouts.map(name => loadLayout(name === 'fixture' ? './layout.json' : `./layout-${name}.json`)));
   const dist = process.env.KUZMATA_CLIENT
     ? resolve(process.env.KUZMATA_CLIENT, 'dist')
     : fileURLToPath(new URL('../../../dist', import.meta.url));
@@ -22,8 +25,7 @@ export async function createBrowserLoopback() {
   const transport = new WebSocketTransport({ noServer: true });
   const server = new Server({ transport, greet: false, gracefullyShutdown: false });
   server.define('tbilisi', cityRoom(map));
-  server.define('tbilisi-fixture', cityRoom(map, placement));
-  server.define('tbilisi-traffic', cityRoom(map, trafficPlacement));
+  for (const [index, name] of layouts.entries()) server.define(`tbilisi-${name}`, cityRoom(map, placements[index]));
   await matchMaker.accept(true);
 
   let roomId;
