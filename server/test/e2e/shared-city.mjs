@@ -119,7 +119,7 @@ async function pageFor(browser, delay = 0) {
   contexts.add(context);
   context.once('close', () => contexts.delete(context));
   await context.addInitScript(() => {
-    if (location.origin !== 'null') {
+    if (location.origin !== 'null' && !localStorage.getItem('kuzmata.v1')) {
       localStorage.setItem('kuzmata.v1', JSON.stringify({
         graphics: 'low', shadows: false, reflections: false, fpsLimit: 30, muted: true,
       }));
@@ -1153,9 +1153,75 @@ async function weapons(browser) {
   evidence.push({ scenario: 'patrol baton pickup race, weapon switching and shared roll' });
 }
 
+async function profile(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const url = new URL(multiplayer);
+  url.searchParams.set('lang', 'ru');
+  await Promise.all([a.page, b.page].map(page => load(page, url.href)));
+  const outfit = { capColor: '#e14648', jacketColor: '#578f40' };
+  await a.page.locator('input[name="playerName"]').fill('Игрок_в_Тбилиси');
+  for (const [part, color] of Object.entries(outfit)) {
+    await a.page.locator(`[data-outfit="${part}"]`).click();
+    await a.page.locator(`#outfit-palette label:has(input[value="${color}"])`).click();
+  }
+  await start(a.page);
+  const first = await waitState(a.page, 'the named player joins the city', data => data.id && at(data));
+  await start(b.page);
+  const second = await waitState(b.page, 'the observer sees the name and outfit', data => {
+    const player = data.render.players[first.id];
+    return player?.playerName === 'Игрок_в_Тбилиси' &&
+      player.capColor === outfit.capColor && player.jacketColor === outfit.jacketColor;
+  });
+  await humanPress(a.page, 'Escape');
+  await a.page.locator('#continue').waitFor();
+  const paused = await state(a.page);
+  await hold(b.page, ['s'], 800);
+  const active = await waitState(a.page, 'the other player walks while the pause menu is open', data =>
+    near(at(data, second.id), at(paused, second.id)) > 1);
+  assert.ok(near(at(active), at(paused)) < 0.1);
+  await a.page.locator('#continue').click();
+
+  const music = new Set();
+  a.page.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    if (response.ok() && /^\/audio\/radio-[^/]+\.mp3$/.test(path)) music.add(path);
+  });
+  const muted = page => page.evaluate(() => JSON.parse(localStorage.getItem('kuzmata.v1')).muted);
+  await humanPress(a.page, 'm');
+  assert.equal(await muted(a.page), false);
+  assert.equal(await muted(b.page), true);
+  await walkTo(a.page, ride(first, 'tesla-1'));
+  await humanPress(a.page, 'e');
+  await waitState(a.page, 'the named player boards the Tesla', data => at(data).vehicleId === 'tesla-1' && at(data).seat === 'driver');
+  await until('the car radio loads a local track', () => music.size >= 1);
+  await humanPress(a.page, 'n');
+  await until('N switches to a different local radio track', () => music.size >= 2);
+  await whileHeld(a.page, ['w'], () => waitState(a.page, 'the room counts the distance driven', data => at(data).stats.driven > 3));
+  await humanPress(a.page, 'Escape');
+  await a.page.locator('#panel-stats').click();
+  await a.page.locator('#stats-detail').waitFor();
+  const distanceDriven = page => page.evaluate(() => JSON.parse(localStorage.getItem('kuzmata.stats.v1')).driven);
+  const saved = await distanceDriven(a.page);
+  assert.ok(saved > 3);
+
+  await load(a.page, url.href);
+  assert.equal(await muted(a.page), false);
+  assert.ok(await distanceDriven(a.page) >= saved);
+  await start(a.page);
+  const returned = await waitState(a.page, 'reload rejoins the same city with the same profile', data =>
+    data.id !== first.id && at(data)?.playerName === 'Игрок_в_Тбилиси' &&
+    at(data).capColor === outfit.capColor && at(data).jacketColor === outfit.jacketColor);
+  assert.equal(returned.state.roomId, first.state.roomId);
+  await waitState(b.page, 'the observer sees the saved profile under the new session', data =>
+    data.render.players[returned.id]?.capColor === outfit.capColor && !data.state.players[first.id]);
+  evidence.push({ scenario: 'personal pause, profile, stats and local radio survive normal play and reload' });
+}
+
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
   'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute, defense,
-  supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim, weapons };
+  supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim, weapons, profile };
+const normalParkingScenarios = new Set(['controls', 'profile']);
 
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
@@ -1178,7 +1244,7 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
 
   let pair;
   const ownsBrowser = !browser;
-  const layout = normalLayout || scenario === 'controls' ? undefined : scenario ?? 'fixture';
+  const layout = normalLayout || normalParkingScenarios.has(scenario) ? undefined : scenario ?? 'fixture';
   try {
     if (loopback) {
       const { createBrowserLoopback, loopbackOrigin } = await import('./browser-loopback.mjs');
@@ -1229,8 +1295,8 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
         for (const [name, run] of Object.entries(scenarios)) {
           if (pair) {
             await stopPair(pair);
-            pair = await launchPair(name === 'controls' ? undefined : `./layout-${name}.json`);
-          } else await browserLoopback.selectCity(name === 'controls' ? undefined : name);
+            pair = await launchPair(normalParkingScenarios.has(name) ? undefined : `./layout-${name}.json`);
+          } else await browserLoopback.selectCity(normalParkingScenarios.has(name) ? undefined : name);
           await run(browser);
           for (const context of contexts) await context.close();
         }
