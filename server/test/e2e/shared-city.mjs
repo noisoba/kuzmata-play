@@ -1022,8 +1022,86 @@ async function defense(browser) {
   evidence.push({ scenario: 'two defense waves, late join and rewards for both contributors', combinedPoints: 380 });
 }
 
+async function doors(browser, index, name) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  const second = await join(b.page);
+  assert.equal(at(first).interaction?.index, index);
+  assert.equal(at(second).interaction?.index, index);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'entering through the door removes the player from the street', data =>
+    at(data, first.id).interior === index && !data.render.players[first.id]);
+  await humanPress(b.page, 'e');
+  const inside = await waitState(a.page, 'both players see each other inside the bar', data =>
+    at(data).interior === index && at(data, second.id).interior === index && data.render.players[second.id]);
+  await whileHeld(a.page, ['s'], () => waitState(a.page, 'the first player walks to the exit', data =>
+    at(data).interaction?.type === 'leaveBar'));
+  await humanPress(a.page, 'e');
+  const outside = await waitState(b.page, 'exiting removes the player from the same interior', data =>
+    at(data, first.id).interior === null && !data.render.players[first.id] && at(data).interior === index);
+  assert.ok(near(at(outside, first.id), at(first)) < 4);
+  if (index === 1) {
+    assert.equal(at(inside).talgatPoolVisit, true);
+    await humanPress(a.page, 'e');
+    await waitState(a.page, 'returning to Supertramp changes the billiards visit flag', data =>
+      at(data).interior === 1 && !at(data).talgatPoolVisit);
+  }
+  evidence.push({ scenario: `${name} doors preserve visibility across interiors` });
+}
+
+async function courier(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const c = await pageFor(browser);
+  const thief = await join(a.page);
+  const left = await join(b.page);
+  const right = await join(c.page);
+  await humanPress(a.page, 'e');
+  const spill = await waitState(b.page, 'moped theft spills the courier order', data =>
+    ride(data, 'moped-1').driver === thief.id && data.state.civilians.some(driver =>
+      driver.vehicleId === 'moped-1' && driver.courier) && at(data).foodDrop);
+  const drop = at(spill).foodDrop.id;
+  await waitState(c.page, 'the second witness can reach the same order', data => at(data).foodDrop?.id === drop);
+  await Promise.all([b.page, c.page].map(page => page.keyboard.press('e')));
+  const result = await waitState(a.page, 'exactly one player collects the dropped order', data => {
+    return !data.state.foodDrops.some(food => food.id === drop) &&
+      at(data, left.id).stats.meals + at(data, right.id).stats.meals === 1;
+  });
+  assert.equal(ride(result, 'moped-1').driver, thief.id);
+  await waitState(b.page, 'the theft and courier report increase only the thief’s wanted level', data =>
+    at(data, thief.id).wanted >= 2 && at(data).wanted === 0 && at(data, right.id).wanted === 0);
+
+  await c.context.close();
+  const d = await pageFor(browser, 60);
+  const late = await join(d.page);
+  assert.equal(ride(late, 'moped-1').claimed, true);
+  assert.ok(!late.state.foodDrops.some(food => food.id === drop));
+  assert.equal(at(late).stats.meals, 0);
+  evidence.push({ scenario: 'courier spills one shared meal after moped theft', drop });
+}
+
+async function reclaim(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const thief = await join(a.page);
+  await join(b.page);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the witness sees the displaced driver and the occupied car', data =>
+    ride(data, 'traffic-1').driver === thief.id &&
+    data.state.civilians.some(driver => driver.vehicleId === 'traffic-1' && driver.reaction === 'reclaim'));
+  const returned = await waitState(b.page, 'the driver reclaims the same car and ejects the thief', data =>
+    !ride(data, 'traffic-1').claimed && !ride(data, 'traffic-1').driver && !at(data, thief.id).vehicleId &&
+    at(data, thief.id).sceneVersion > at(thief).sceneVersion);
+  assert.equal(at(returned).wanted, 0);
+  await waitState(a.page, 'the thief receives the reclaim notice', data =>
+    data.effects.some(event => event.text === 'Водитель забрал свою машину'));
+  evidence.push({ scenario: 'civilian driver reclaims the same car after theft' });
+}
+
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
-  'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute, defense };
+  'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute, defense,
+  supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim };
 
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;

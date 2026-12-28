@@ -15,7 +15,7 @@ export async function createBrowserLoopback() {
   const map = await loadCityMap();
   const loadLayout = async name => JSON.parse(await readFile(new URL(name, import.meta.url), 'utf8'));
   const layouts = ['fixture', 'traffic', 'venues', 'portals', 'street', 'swat', 'talgat', 'arrest', 'escape', 'wreck',
-    'bar-reaction', 'pool-finish', 'phobo-route', 'defense'];
+    'bar-reaction', 'pool-finish', 'phobo-route', 'defense', 'supertramp', 'buro', 'courier', 'reclaim'];
   const placements = await Promise.all(layouts.map(name => loadLayout(name === 'fixture' ? './layout.json' : `./layout-${name}.json`)));
   const dist = process.env.KUZMATA_CLIENT
     ? resolve(process.env.KUZMATA_CLIENT, 'dist')
