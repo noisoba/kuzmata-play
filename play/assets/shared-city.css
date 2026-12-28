@@ -24,13 +24,6 @@
   cursor: pointer;
 }
 
-[data-shared-city="true"] #hud > .hud-status,
-[data-shared-city="true"] #fight-hint,
-[data-shared-city="true"] #cue-toggle,
-[data-shared-city="true"] #weapon-switch,
-[data-shared-city="true"] #panel-stats,
-[data-shared-city="true"] [data-input="roll"],
-[data-shared-city="true"] [data-input="hit"],
 [data-shared-city="true"] .intro-footer {
   display: none;
 }
