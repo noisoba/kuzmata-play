@@ -508,7 +508,7 @@ class SharedCity {
     const encounter = this.snapshot?.talgat;
     if (index !== 1 || !encounter) return false;
     const table = this.snapshot.tables[index];
-    return (table?.opponent?.name === encounter.name && !table.finished) ||
+    return (table?.opponent?.name === encounter.name && table.winner === null) ||
       (encounter.hp > 0 && this.local?.talgatPoolVisit);
   }
 

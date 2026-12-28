@@ -868,7 +868,51 @@ async function barReaction(browser) {
   evidence.push({ scenario: 'shared bar laughter, hush and late join without repeating the burp' });
 }
 
-const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck, 'bar-reaction': barReaction };
+async function poolFinish(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  await humanPress(a.page, 'e');
+  await a.page.getByRole('button', { name: /Гио|Gio/ }).click();
+  await waitState(a.page, 'Gio and the full rack start at the shared table', data =>
+    data.state.tables[0]?.owner === first.id && data.state.tables[0].opponent.name === 'Гио');
+  await a.page.locator('#pool-shoot').click();
+  const broken = await waitState(b.page, 'the break sinks two balls and leaves the player at the table', data => {
+    const table = data.state.tables[0];
+    return table?.shots === 1 && !table.rolling && table.turn === 0 && table.balls[2].sunk && table.balls[15].sunk;
+  });
+
+  await humanPress(b.page, 'e');
+  await waitState(b.page, 'the spectator enters Trump after the break', data => at(data).interior === 0);
+  await walkTo(b.page, { x: 1397.4, z: 0.6 }, 0.35);
+  await walkTo(b.page, { x: 1396.07, z: -0.45 }, 0.2);
+  await walkTo(b.page, { x: 1396.07, z: -6.8 }, 0.35);
+  await walkTo(b.page, { x: 1399.7, z: -7.2 }, 0.4);
+  await waitState(b.page, 'the spectator reaches the upstairs table', data => at(data).interaction?.type === 'pool');
+  await humanPress(b.page, 'e');
+  await b.page.locator('#pool-right').filter({ hasText: /Гио|Gio/ }).waitFor();
+  assert.deepEqual((await state(b.page)).state.tables[0].balls, broken.state.tables[0].balls);
+
+  await a.page.bringToFront();
+  await a.page.locator('#pool-table').focus();
+  for (let step = 0; step < 19; step++) await a.page.keyboard.press('ArrowRight');
+  await a.page.locator('#pool-power').press('End');
+  await a.page.locator('#pool-shoot').click();
+  const results = await Promise.all([a.page, b.page].map(page => waitState(page, 'the early eight ends the match', data => {
+    const table = data.state.tables[0];
+    return table?.winner === 1 && table.shots === 2 && table.balls[8].sunk;
+  })));
+  assert.deepEqual(results[0].state.tables[0].balls, results[1].state.tables[0].balls);
+  for (const page of [a.page, b.page]) {
+    await page.locator('#pool-win-title').filter({ hasText: /Гио выиграл|Gio wins|Gio won/ }).waitFor();
+  }
+  await capture([a.page, b.page], 'same-pool-result');
+  evidence.push({ scenario: 'spectator enters after the break and both see Gio win the match', shots: 2 });
+}
+
+const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
+  'bar-reaction': barReaction, 'pool-finish': poolFinish };
 
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
