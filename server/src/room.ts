@@ -5,11 +5,10 @@ import type { Snapshot } from './world.ts'
 import type { CityMap } from './map.ts'
 import type { InitialPlacement } from './city-map.ts'
 
-type Entity = Snapshot['players'][string] | Snapshot['vehicles'][string]
 const millis = 1000 / SIMULATION_HZ
-export const PROTOCOL_VERSION = 3
+export const PROTOCOL_VERSION = 4
 
-function changed<T extends Entity>(last: Record<string, T>, next: Record<string, T>) {
+function changed<T>(last: Record<string, T>, next: Record<string, T>) {
   return Object.fromEntries(Object.entries(next).filter(([id, value]) => {
     const previous = last[id]
     return !previous || JSON.stringify(previous) !== JSON.stringify(value)
@@ -86,6 +85,8 @@ export function cityRoom(map: CityMap, placement?: InitialPlacement) {
         roomId: current.roomId, tick: current.tick, cityTime: current.cityTime,
         players: changed(previous.players, current.players),
         vehicles: changed(previous.vehicles, current.vehicles),
+        pedestrians: changed(previous.pedestrians, current.pedestrians),
+        removedPedestrians: Object.keys(previous.pedestrians).filter(id => !Object.hasOwn(current.pedestrians, id)),
         tables: Object.fromEntries(Object.entries(current.tables).filter(([index, state]) => previous.tables[Number(index)]?.revision !== state.revision)),
         portals: JSON.stringify(previous.portals) !== JSON.stringify(current.portals) ? current.portals : undefined,
         weaponDrops: previous.weaponDrops.length !== current.weaponDrops.length ||

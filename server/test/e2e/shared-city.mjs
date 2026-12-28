@@ -592,6 +592,34 @@ async function portal(browser) {
   evidence.push({ scenario: 'shared portal combat, late join and contribution-only reward', points: 180 });
 }
 
+async function street(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  const crowd = await waitState(a.page, 'the city spawns pedestrians on the sidewalk', data => {
+    const walker = data.state.pedestrians[0];
+    return walker?.hp === 3 && data.render.pedestrians[0] && near(at(data), walker) < 14;
+  });
+  const target = 0;
+  await waitState(b.page, 'observer renders the same walking pedestrian', data =>
+    data.render.pedestrians[target]?.hp === 3 && near(data.state.pedestrians[target], crowd.state.pedestrians[target]) < 2);
+  await humanPress(a.page, 'r');
+  await waitState(a.page, 'the player equips the pistol', data => at(data).weapon === 'pistol');
+  await whileHeld(a.page, ['f'], () => waitState(a.page, 'the street NPC falls after being hit', data =>
+    data.state.pedestrians[target]?.hp === 0));
+  const witnessed = await waitState(b.page, 'the observer sees the same fallen NPC', data => data.render.pedestrians[target]?.hp === 0);
+  assert.equal(at(witnessed, first.id).stats.people, 1);
+  assert.equal(at(witnessed).stats.people, 0);
+
+  const c = await pageFor(browser, 60);
+  const late = await join(c.page);
+  assert.equal(late.state.pedestrians[target].downAt, witnessed.state.pedestrians[target].downAt);
+  assert.ok(!late.effects.some(effect => effect.pedestrianId === target));
+  await waitState(c.page, 'a late join renders the existing body', data => data.render.pedestrians[target]?.hp === 0);
+  evidence.push({ scenario: 'shared street pedestrian, knockout and late join', target });
+}
+
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
   const exited = once(city, 'exit');
@@ -599,9 +627,11 @@ async function stopPair(city) {
   await exited;
 }
 
-export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, venuesOnly = false, portalsOnly = false, artifacts } = {}) {
+export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, scenario, artifacts } = {}) {
   const externalOrigin = process.env.KUZMATA_ORIGIN;
-  assert([smoke, soloOnly, venuesOnly, portalsOnly].filter(Boolean).length <= 1, 'Choose one scenario selector');
+  const scenarios = { venues, portals: portal, street };
+  assert([smoke, soloOnly, scenario].filter(Boolean).length <= 1, 'Choose one scenario selector');
+  assert(!scenario || Object.hasOwn(scenarios, scenario), 'Choose a supported scenario');
   const normalLayout = soloOnly || smoke;
   const transport = loopback ? 'Chromium and in-process Colyseus transport' : 'Chromium over HTTP and WebSocket';
   assert(!(loopback && externalOrigin), 'KUZMATA_ORIGIN and --browser-loopback are mutually exclusive');
@@ -612,7 +642,7 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
 
   let pair;
   const ownsBrowser = !browser;
-  const layout = venuesOnly ? 'venues' : portalsOnly ? 'portals' : normalLayout ? undefined : 'fixture';
+  const layout = scenario ?? (normalLayout ? undefined : 'fixture');
   try {
     if (loopback) {
       const { createBrowserLoopback, loopbackOrigin } = await import('./browser-loopback.mjs');
@@ -632,8 +662,7 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
         ...(process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']),
       ],
     });
-    if (venuesOnly) await venues(browser);
-    else if (portalsOnly) await portal(browser);
+    if (scenario) await scenarios[scenario](browser);
     else if (normalLayout) {
       await solo(browser);
       if (smoke) await normalTesla(browser, 0);
@@ -661,17 +690,14 @@ export async function runAcceptance({ browser, loopback = false, soloOnly = fals
       }
       for (const context of contexts) await context.close();
       if (pair || browserLoopback) {
-        if (pair) {
-          await stopPair(pair);
-          pair = await launchPair('./layout-venues.json');
-        } else await browserLoopback.selectCity('venues');
-        await venues(browser);
-        for (const context of contexts) await context.close();
-        if (pair) {
-          await stopPair(pair);
-          pair = await launchPair('./layout-portals.json');
-        } else await browserLoopback.selectCity('portals');
-        await portal(browser);
+        for (const [name, run] of Object.entries(scenarios)) {
+          if (pair) {
+            await stopPair(pair);
+            pair = await launchPair(`./layout-${name}.json`);
+          } else await browserLoopback.selectCity(name);
+          await run(browser);
+          for (const context of contexts) await context.close();
+        }
       }
       for (const context of contexts) await context.close();
       await solo(browser);
@@ -698,8 +724,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       loopback: process.argv.includes('--browser-loopback'),
       soloOnly: process.argv.includes('--solo'),
       smoke: process.argv.includes('--smoke'),
-      venuesOnly: process.argv.includes('--venues'),
-      portalsOnly: process.argv.includes('--portals'),
+      scenario: ['venues', 'portals', 'street'].find(name => process.argv.includes(`--${name}`)),
     });
   } finally {
     if (output) console.log('Chromium', process.argv.includes('--browser-loopback') ? 'loopback' : 'HTTP/WS', resolve(output, 'shared-city.json'));

@@ -75,6 +75,8 @@ const entryHooks = [
   ["C1.reset(),z1?.quest?", "C1.reset(),sharedCity?.connect(),sharedCity?void 0:z1?.quest?"],
   ["let n=R1>=L1;if(n){", "let n=R1>=L1;if(sharedCity){sharedCity.frame(t,C1.active(),()=>C1.read());}else if(n){"],
   ["($.switchWeapon(),N0())", "(sharedCity?sharedCity.combatAction(`weapon`):$.switchWeapon(),N0())"],
+  ["M1.canHitPedestrian($))&&C1.punch()", "(sharedCity?.pedestrianInReach()||M1.canHitPedestrian($)))&&C1.punch()"],
+  ["A0=M1.canHitPedestrian($),N0()", "A0=sharedCity?.pedestrianInReach()||M1.canHitPedestrian($),N0()"],
   ["var A1=F_(O1.best,t)", "var A1=F_(O1.best,t||!!sharedCity)"],
   ["function y0(n=!1){let r=", "function y0(n=!1){const localStats=t||!!sharedCity;let r="],
   ["i=t?``:`<button id=\"switch-stats\"", "i=localStats?``:`<button id=\"switch-stats\""],
@@ -115,7 +117,9 @@ const rendererHooks = [
   ["e.fragmentShader=`varying vec3 coat;", "e.fragmentShader=`varying vec3 coat;\nuniform vec3 cityJacket;uniform float cityJacketMix;"],
   ["vec3(.045,.224,.54),blue", "mix(vec3(.045,.224,.54),cityJacket,cityJacketMix),blue"],
   ["this.garageCarTemplate.visible=n,this.car.visible=!n&&!l;", "if(e.sharedCity)this.pickup.truck.visible=!n&&!l&&e.vehicles.some(vehicle=>vehicle.isPickup);this.garageCarTemplate.visible=n,this.car.visible=!n&&!l;"],
-  ["this.pedestrians.update(e,t,n||l,this.camera)", "this.pedestrians.update(e,t,n||l||!!e.sharedCity,this.camera)"],
+  ["let r=wd(e.scene,e.animations,{...a,face:t,phone:!0});r.player.scale.setScalar(.91+t%5*.035),r.player.scale.x*=[.92,1.09,1.04,.95,1.16,.98,1.12,.96][t],r.player.visible=!1,r.player.traverse(e=>{e instanceof Y&&(e.castShadow=!0)}),i.push(r)",
+    "const makeWalker=()=>{let r=wd(e.scene,e.animations,{...a,face:t,phone:!0});r.player.scale.setScalar(.91+t%5*.035),r.player.scale.x*=[.92,1.09,1.04,.95,1.16,.98,1.12,.96][t],r.player.visible=!1,r.player.traverse(e=>{e instanceof Y&&(e.castShadow=!0)});return r;};const walker=makeWalker();walker.makeSharedCopy=makeWalker;i.push(walker)"],
+  ["this.pedestrians.update(e,t,n||l,this.camera)", "(e.sharedCity?updateSharedPedestrians(this,e.sharedCity,t,n||l,Ed):this.pedestrians.update(e,t,n||l,this.camera))"],
   ["let m=f?n:i;if(this.stageLight.position", "let m=f?(e.sharedCitySeat===`passenger`?K(n,.55,.18):n):i;if(this.stageLight.position"],
   ["n.lights(e.hero),n.cue&&(n.cue.visible=!e.borrowedCue);",
     "n.lights(e.hero),n.cue&&(n.cue.visible=e.sharedCity?e.sharedCity.cueAtTable(u):!e.borrowedCue);if(e.sharedCity)updateBarGuests(n.people,e.sharedCity.barGuests(u));const balls=e.sharedCity?.poolBalls(u);if(balls)bl(n.room,balls);"],
@@ -153,7 +157,7 @@ const patchedEntry = entryHooks.reduce(
 );
 const patchedRenderer = rendererHooks.reduce(
   (source, [marker, replacement]) => replaceOnce(source, marker, replacement),
-  'import {applyKuzmaOutfit,updateSharedCityActors,updateBarGuests} from "./shared-city-scene.js";\n' +
+  'import {applyKuzmaOutfit,updateSharedCityActors,updateBarGuests,updateSharedPedestrians} from "./shared-city-scene.js";\n' +
   'const sharedNameRendering={Sprite:ct,SpriteMaterial:ne,makeTexture:k};\n' + renderSource,
 );
 const patchedSimulation = replaceOnce(simulationSource,

@@ -100,6 +100,8 @@ async function join(roomId, outfit) {
     if (!observer.state || observer.state.tick >= patch.tick) return;
     Object.assign(observer.state.players, patch.players);
     Object.assign(observer.state.vehicles, patch.vehicles);
+    Object.assign(observer.state.pedestrians, patch.pedestrians);
+    for (const id of patch.removedPedestrians) delete observer.state.pedestrians[id];
     for (const id of patch.removedPlayers) delete observer.state.players[id];
     observer.state.tick = patch.tick;
     observer.state.cityTime = patch.cityTime;
@@ -339,6 +341,24 @@ try {
     assert.equal(player(cook).order, undefined);
     assert.equal(player(cook).stats.drinks, 1);
     evidence.push({ scenario: 'late join during order, personal effects and duplicate command rejection' });
+
+    const streetPlacement = JSON.parse(await readFile(new URL('./layout-street.json', import.meta.url), 'utf8'));
+    server.define('street', cityRoom(map, streetPlacement));
+    const { roomId: streetId } = await matchMaker.createRoom('street', {});
+    const shooter = await join(streetId);
+    const bystander = await join(streetId);
+    await wait('initial pedestrian pose is delivered to both clients', () =>
+      shooter.state.pedestrians[0]?.hp === 3 && bystander.state.pedestrians[0]?.hp === 3);
+    shooter.room.send('action', { type: 'weapon', sceneVersion: player(shooter).sceneVersion });
+    await wait('pistol equipped', () => player(shooter)?.weapon === 'pistol');
+    await inputFor(shooter, { hit: true }, 650);
+    await wait('observer sees the pedestrian fall', () => bystander.state.pedestrians[0]?.hp === 0);
+    const lateWalker = await join(streetId);
+    assert.equal(lateWalker.state.pedestrians[0].downAt, bystander.state.pedestrians[0].downAt);
+    assert.equal(player(lateWalker, shooter.id).stats.people, 1);
+    assert.equal(player(lateWalker, bystander.id).stats.people, 0);
+    assert.ok(!lateWalker.effects.some(event => event.pedestrianId === 0));
+    evidence.push({ scenario: 'pedestrian patch and late join during a street fight' });
   }
 } finally {
   for (const client of connections) client.close();

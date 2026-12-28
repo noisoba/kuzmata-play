@@ -224,6 +224,51 @@ test('a shared portal rewards contributors once even if an observer joins mid-fi
   assert.equal(state.players.a.score, 180)
 })
 
+test('street NPC attacks and witness calls are shared and affect only the responsible player', async () => {
+  const { combat } = await loadCityMap()
+  const sidewalks = [
+    { a: point(0, -0.5), b: point(0, -4.5), center: point(0, -2.5), length: 4 },
+    { a: point(5, 2), b: point(5, -4), center: point(5, -1), length: 6 },
+  ]
+  const world = new CityWorld({ ...flat, combat, sidewalks, routes: [] }, undefined,
+    { spawns: [point(0, 0), point(3, 5)], vehicles: { 'tesla-1': point(-30, -30), 'moped-1': point(-34, -30) } })
+  world.join('a')
+  world.join('b')
+  run(world, 1)
+  assert.equal(world.snapshot('test').pedestrians[0].hp, 3)
+  run(world, 12, { a: { hit: true } })
+  world.join('late')
+  const hit = world.snapshot('test')
+  assert.equal(hit.pedestrians[0].hp, 2)
+  assert.equal(hit.pedestrians[1].reaction, 'flee')
+  assert.ok(hit.pedestrians[1].callAt)
+  assert.equal(hit.players.a.wanted, 0)
+  run(world, 150)
+  const reported = world.snapshot('test')
+  assert.equal(reported.players.a.wanted, 1)
+  assert.equal(reported.players.b.wanted, 0)
+  assert.equal(reported.players.late.wanted, 0)
+  assert.equal(reported.pedestrians[1].callAt, undefined)
+})
+
+test('a vehicle knocks down a street NPC once and distinguishes them from a player', () => {
+  const effects: CityEffect[] = []
+  const sidewalks = [{ a: point(0, -9), b: point(0, -13), center: point(0, -11), length: 4 }]
+  const world = new CityWorld({ ...flat, sidewalks, routes: [] }, effect => effects.push(effect))
+  world.join('driver')
+  world.join('observer')
+  world.action('driver', { type: 'drive', vehicleId: 'tesla-1' })
+  run(world, 123, { driver: { throttle: 1 } })
+  const state = world.snapshot('test')
+  assert.equal(state.pedestrians[0].hp, 0)
+  const hits = effects.filter(effect => effect.pedestrianId === 0)
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].playerId, undefined)
+  assert.equal(state.players.driver.stats.people, 1)
+  assert.equal(state.players.driver.wanted, 1)
+  assert.equal(state.players.observer.wanted, 0)
+})
+
 test('a red light and distinct speeding incidents increase wanted on server poses', () => {
   const world = new CityWorld({
     ...flat,

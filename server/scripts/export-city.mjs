@@ -20,7 +20,8 @@ if (ifMissing) {
     readFile(resolve(output, 'pool.mjs'), 'utf8'),
   ]);
   if (cached[0].status === 'fulfilled' && cached[0].value?.mapVersion === mapVersion &&
-      cached[0].value.guests && cached[0].value.combat && cached[0].value.delivery && cached[1].status === 'fulfilled' &&
+      cached[0].value.guests && cached[0].value.combat && cached[0].value.delivery &&
+      cached[0].value.sidewalks?.length && cached[1].status === 'fulfilled' &&
       cached[1].value.startsWith(terrainHeader) && cached[2].status === 'fulfilled' &&
       cached[2].value.startsWith(terrainHeader)) process.exit(0);
 }
@@ -63,6 +64,7 @@ const attackSource = section(simulation, 'Ct={baton:', ',At=1.65');
 const guardSource = section(simulation, 'sn=[{x:-3,z:2}', ',Z={...n}');
 const courierSource = section(simulation, 'var xe=[{name:`Bolt`', 'function Ce(');
 const guestSource = section(renderer, 'var Fl=(e,t)=>', 'var Gl=');
+const sidewalkSource = section(renderer, 'Jd=[],Yd=new Map;', 'var Zd=class');
 const poolSource = `${terrainHeader}
 const e = text => text;
 const U = () => { throw new Error('Unexpected pool quaternion order'); };
@@ -95,6 +97,10 @@ const city = runInNewContext(`${mapSource}
     return R.map(({room}, index) => Wl(index, true).map(({x,z,yaw,poolPlayer}) =>
       ({ x: x + room.x, z: z + room.z, yaw, poolPlayer })));
   })();
+  const sidewalks = (function (Ce, pr, Ft, jt, qn, qe, ze, yt, v, gt, c) {
+    const ${sidewalkSource}
+    return Jd;
+  })(Mg, Jt, A, ut, j, cn, ht, yt, qt, ct, x);
   const routes = (function (n, i, o, v, y, x, ne, j, A, I) {
     ${routeSource};
     return Be.map(({name,length,samples,fleet,starts,phase,stops,busNumber}) =>
@@ -105,7 +111,7 @@ const city = runInNewContext(`${mapSource}
     roads: A, buildings: T.map(({contour}) => ({contour})),
     blockers: Kt, bounds: Oe, spawn: At, teslaSpawn: z, pickupSpawn: it,
     trees: Mg.map(({point}) => ({point, r: .19})),
-    signals: ke, routes, metro: ge, portals: Ee,
+    signals: ke, routes, sidewalks, metro: ge, portals: Ee,
     interiors: R.map(({x,z,yaw,name,items,room}, index) => ({
       x,z,yaw,name,items,room, walls: Ze[index], entry: Ve(R[index]),
       exit: ze(R[index]), counter: Be(R[index]), counterHeight: Ue[index],
@@ -117,7 +123,7 @@ const city = runInNewContext(`${mapSource}
 const validRoutes = city.routes.every(route => Number.isFinite(route.length) && route.length > 0 &&
   route.samples.length > 1 && route.samples.every(sample =>
     [sample.x, sample.z, sample.progress, sample.speed].every(Number.isFinite)));
-if (city.roads.length !== 2765 || city.routes.length !== 9 || !validRoutes ||
+if (city.roads.length !== 2765 || city.routes.length !== 9 || !validRoutes || !city.sidewalks.length ||
     city.interiors.length !== 5 || city.metro.length !== 2 || !city.portals.length) {
   throw new Error('Incomplete KuzmaTA route or street export');
 }

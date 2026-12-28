@@ -8,6 +8,7 @@ import type { Visit } from './interiors.ts'
 import { angle, clamp, distance, offset, routeAt, StaticCity, yawTo } from './map.ts'
 import type { Box, CityMap, Delivery, Meal, MenuItem, Point, Pose, Route, TrafficModel } from './map.ts'
 import { PoolTable } from './pool.ts'
+import { Pedestrians } from './pedestrians.ts'
 
 export const SIMULATION_HZ = 60
 export const SIMULATION_STEP = 1 / SIMULATION_HZ
@@ -157,6 +158,7 @@ export interface CityEffect {
   z: number
   vehicles: string[]
   playerId?: string
+  pedestrianId?: number
   obstacle?: 'wall'
 }
 
@@ -174,6 +176,7 @@ export interface PlayerEvent {
   impact?: boolean
   capture?: { portal: number; time: number }
   critterKind?: number
+  pedestrianId?: number
   critterDeath?: { id: number; x: number; z: number; yaw: number; kind: number; time: number; direction: Point; driving: boolean }
 }
 
@@ -229,6 +232,7 @@ export class CityWorld {
   readonly #vehicles = new Map<string, Vehicle>()
   readonly #tables = new Map<number, PoolTable>()
   readonly #portals: Portals
+  readonly #pedestrians: Pedestrians
   readonly #weaponDrops = new Map<number, Pose & { id: number; weapon: Weapon }>()
   readonly #foodDrops = new Map<number, Pose & { id: number; meal: Meal; at: number; from: Point }>()
   readonly #civilians = new Map<string, Civilian>()
@@ -250,6 +254,7 @@ export class CityWorld {
     this.#spawn = placement?.spawn ?? map.spawn
     this.#colliders = new StaticCity(map)
     this.#portals = new Portals(map.portals, map.combat?.guardOffsets ?? [])
+    this.#pedestrians = new Pedestrians(map.sidewalks ?? [])
     this.#guests = map.guests?.map((guests, index) => guests.map((guest, id) => ({
       ...guest, id, floor: map.interiorHeight(index, guest), hp: id === 0 ? 4 : 3,
     }))) ?? []
@@ -654,6 +659,20 @@ export class CityWorld {
     const officer = patrol?.officer
     const civilian = [...this.#civilians.values()].filter(npc => npc.hp && inReach(npc, armed ? 14 : 1.75, armed ? 0.32 : 1.07))
       .sort((left, right) => distance(left, player) - distance(right, player))[0]
+    const height = this.map.height(player.x, player.z)
+    const pedestrian = this.#pedestrians.targets().filter(npc =>
+      inReach(npc, armed ? 14 : 1.75, armed ? 0.32 : 1.07) &&
+      Math.abs(height - this.map.height(npc.x, npc.z)) < 0.8)
+      .sort((left, right) => distance(left, player) - distance(right, player))[0]
+    const nearer = (target: Point, other?: Point) => !other || distance(player, target) < distance(player, other)
+    if (pedestrian && nearer(pedestrian, civilian) && nearer(pedestrian, officer) && nearer(pedestrian, guard)) {
+      this.#pedestrians.hit(pedestrian, params.damage, id, player, context.time, (from, to) => this.#clearLine(from, to, 0.06))
+      if (!pedestrian.hp) player.stats.people++
+      if (!armed) player.energy = Math.max(0, player.energy - 2)
+      this.playerEvent(audience, { kind: 'hit', weapon, impact: true, pedestrianId: pedestrian.id,
+        position: { x: pedestrian.x, z: pedestrian.z } })
+      return
+    }
     if (civilian && (!officer || distance(player, civilian) < distance(player, officer)) &&
         (!guard || distance(player, civilian) < distance(player, guard))) {
       civilian.hp = Math.max(0, civilian.hp - params.damage)
@@ -925,12 +944,32 @@ export class CityWorld {
       if (driver && previous) {
         driver.stats.driven += distance(previous, car)
         this.#checkDriving(driver, car, previous)
+        if (Math.abs(car.speed) > 2) this.#runIntoPedestrians(driver, car, previous)
       }
     }
     this.#resolveVehicles()
     this.#stepVehicleDamage()
     const combat = this.#portalContext()
     this.#portals.step(SIMULATION_STEP, combat)
+    this.#pedestrians.step(SIMULATION_STEP, {
+      time: combat.time, players: this.#players,
+      canMove: (from, to) => this.#canStand(to, 0.24) && ![...this.#players.values()].some(player =>
+        player.interior === null && !player.vehicleId && distance(player, to) < 0.88 && distance(player, to) <= distance(player, from)),
+      clearLine: (from, to) => this.#clearLine(from, to, 0.06),
+      report: (id, point) => {
+        const player = this.#players.get(id)
+        if (!player) return
+        this.#reportViolation(player, 32, point)
+        this.playerEvent([id], { kind: 'notice', text: 'Свидетель вызвал полицию' })
+      },
+      damage: (id, from) => {
+        const player = this.#players.get(id)
+        if (!player || this.tick < player.rollUntil || this.tick < player.recoverUntil) return
+        player.energy = Math.max(0, player.energy - 6)
+        this.playerEvent(this.#streetAudience(from, 45), { kind: 'hit', impact: true, weapon: 'fists', position: from })
+        if (!player.energy) this.#resetAfterOutcome(id, player, 'wasted', 'Кузьма вырубился · −60 очков', 60)
+      },
+    })
     this.#stepCivilians(combat.time)
     this.#stepGuests(combat.time)
     for (const [id, player] of this.#players) {
@@ -954,6 +993,26 @@ export class CityWorld {
         player.stats.walked += distance(before, player)
         this.#stepAttack(id, player, combat)
       }
+    }
+  }
+
+  #runIntoPedestrians(driver: Player, car: Vehicle, previous: Point) {
+    const travel = distance(previous, car)
+    if (travel < 0.02 || travel > 6) return
+    const forward = velocityAt(car.yaw, 1)
+    const size = Math.hypot(car.w, car.d) / 2 + 0.31 + travel
+    for (const npc of this.#pedestrians.targets()) {
+      if (distance(npc, car) > size || Math.abs(this.map.height(npc.x, npc.z) - this.map.height(car.x, car.z)) > 0.8) continue
+      const direction = { x: (car.x - previous.x) / travel, z: (car.z - previous.z) / travel }
+      const fraction = clamp(dot({ x: npc.x - previous.x, z: npc.z - previous.z }, direction), 0, travel)
+      const center = { x: previous.x + direction.x * fraction, z: previous.z + direction.z * fraction }
+      const difference = { x: npc.x - center.x, z: npc.z - center.z }
+      if (Math.abs(dot(difference, forward)) > car.d / 2 + 0.06 ||
+        Math.abs(dot(difference, { x: forward.z, z: -forward.x })) > car.w / 2 + 0.24 || !this.#clearLine(center, npc, 0.06)) continue
+      this.#pedestrians.knockDown(npc, this.tick / SIMULATION_HZ)
+      driver.stats.people++
+      this.#reportViolation(driver, 46, npc)
+      this.effect({ kind: 'collision', x: npc.x, z: npc.z, vehicles: [car.id], pedestrianId: npc.id })
     }
   }
 
@@ -1468,6 +1527,7 @@ export class CityWorld {
     return {
       roomId, tick: this.tick, cityTime: this.tick / SIMULATION_HZ,
       portals: this.#portals.snapshot(), weaponDrops: [...this.#weaponDrops.values()], foodDrops: [...this.#foodDrops.values()],
+      pedestrians: this.#pedestrians.snapshot(this.map.height),
       civilians: [...this.#civilians.values()].map(({ suspect: _suspect, goal: _goal, ...pose }) => ({ ...pose, fight: pose.fight && { ...pose.fight } })),
       guests: this.#guests.map(guests => guests.map(({ target: _target, ...guest }) => ({ ...guest }))),
       tables: Object.fromEntries([...this.#tables].flatMap(([index, table]) => {

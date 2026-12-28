@@ -134,3 +134,53 @@ export function updateBarGuests(people, records) {
     }
   }
 }
+
+export function updateSharedPedestrians(view, city, dt, hidden, placeFallen) {
+  const walkers = view.pedestrians.walkers;
+  // The first six native appearances are available on desktop and on touch devices.
+  const slots = view.sharedPedestrianModels ??= walkers.slice(0, 6).map(({ character }, skin) => ({ character, skin }));
+  const hero = city.sim.player;
+  const nearby = hidden || !city.local ? [] : [...city.pedestrians].map(([id, pose]) => ({
+    id, pose, distance: Math.hypot(hero.x - pose.x, hero.z - pose.z),
+  })).filter(actor => actor.distance < 62).sort((a, b) => a.distance - b.distance).slice(0, walkers.length);
+  const active = new Set(nearby.map(actor => actor.id));
+  for (const slot of slots) {
+    if (active.has(slot.id)) continue;
+    slot.id = undefined;
+    slot.character.player.visible = false;
+  }
+
+  const time = city.sim.time;
+  const visible = {};
+  for (const { id, pose } of nearby) {
+    let slot = slots.find(model => model.id === id);
+    if (!slot) {
+      const skin = Number(id) % 6;
+      slot = slots.find(model => model.skin === skin && model.id === undefined);
+      if (!slot) {
+        const character = walkers[skin].character.makeSharedCopy();
+        view.scene.add(character.player);
+        slot = { character, skin };
+        slots.push(slot);
+      }
+      slot.id = id;
+      slot.character.reset();
+    }
+    const { character } = slot;
+    character.player.visible = true;
+    const down = pose.downAt !== undefined;
+    const elapsed = Math.max(0, time - (pose.downAt ?? pose.hitAt ?? -Infinity));
+    const fall = down ? Math.min(1, elapsed / 0.55) : 0;
+    if (down) placeFallen(character.player, pose, fall, 1, 0.027);
+    else {
+      character.player.position.set(pose.x, pose.y, pose.z);
+      character.player.rotation.set(0, pose.yaw, 0, "YXZ");
+    }
+    const punch = Math.max(0, 0.34 - (time - (pose.punchAt ?? -Infinity)));
+    character.update(dt, punch, 1, 0, 0, down || elapsed < 0.3 ? { elapsed, side: 1, fall, collapse: Number(down) } : undefined);
+    const callTime = time - (pose.callAt ?? Infinity);
+    character.posePhone(!down && callTime >= -1.3 && callTime < 1.55 ? callTime : undefined);
+    visible[id] = { x: pose.x, z: pose.z, yaw: pose.yaw, hp: pose.hp };
+  }
+  city.visiblePedestrians = visible;
+}

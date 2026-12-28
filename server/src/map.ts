@@ -22,6 +22,13 @@ export interface Road {
   bridge: boolean
 }
 
+export interface Sidewalk {
+  a: Point
+  b: Point
+  center: Point
+  length: number
+}
+
 export type TrafficModel = 'tesla' | 'prius' | 'bus' | 'camry' | 'fit' | 'taxi' | 'transit' | 'mercedes' | 'bmw' | 'forester'
 
 export interface Route {
@@ -76,6 +83,7 @@ export interface MapData {
   pickupSpawn?: Pose
   signals: Point[]
   routes: Route[]
+  sidewalks?: Sidewalk[]
   interiors: Interior[]
   metro: MetroStation[]
   portals: Array<Point & { name: string }>

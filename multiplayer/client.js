@@ -18,7 +18,7 @@ function savedOutfit() {
 }
 
 const params = new URLSearchParams(location.search);
-const protocolVersion = 3;
+const protocolVersion = 4;
 const mapVersion = "202612271701";
 const vehicleNames = { tesla: "Tesla", moped: "мопед" };
 const modelNames = {
@@ -56,6 +56,8 @@ class SharedCity {
   connecting = false;
   effects = [];
   players = new Map();
+  pedestrians = new Map();
+  visiblePedestrians = {};
   vehicles = new Map();
   claimedVehicles = new Map();
   input = zeroInput;
@@ -85,6 +87,7 @@ class SharedCity {
         cameraYaw: city.sim?.footCameraYaw,
         players: Object.fromEntries([...city.players].filter(([, value]) => value.interior === city.local?.interior)),
         vehicles: Object.fromEntries([...city.vehicles].map(([id, value]) => [id, { ...value }])),
+        pedestrians: structuredClone(city.visiblePedestrians),
       }),
     });
   }
@@ -226,6 +229,7 @@ class SharedCity {
     this.snapshot = null;
     this.initialPose = false;
     this.players.clear();
+    this.pedestrians.clear();
     this.vehicles.clear();
     this.effects.length = 0;
     this.connecting = true;
@@ -294,9 +298,11 @@ class SharedCity {
       if (partial) {
         if (!previous || state.tick === previous.tick) return;
         const players = { ...previous.players, ...state.players };
+        const pedestrians = { ...previous.pedestrians, ...state.pedestrians };
         for (const id of state.removedPlayers ?? []) delete players[id];
+        for (const id of state.removedPedestrians ?? []) delete pedestrians[id];
         this.snapshot = {
-          roomId: state.roomId, tick: state.tick, cityTime: state.cityTime, players,
+          roomId: state.roomId, tick: state.tick, cityTime: state.cityTime, players, pedestrians,
           vehicles: { ...previous.vehicles, ...state.vehicles },
           tables: { ...previous.tables, ...state.tables },
           portals: state.portals ?? previous.portals,
@@ -649,6 +655,7 @@ class SharedCity {
 
     this.updatePoses(this.players, this.snapshot.players, dt, now, null);
     this.updatePoses(this.vehicles, this.snapshot.vehicles, dt, now, nextSeat !== "passenger" && local.vehicleId);
+    this.updatePoses(this.pedestrians, this.snapshot.pedestrians, dt, now, null);
 
     const player = this.players.get(this.room.sessionId);
     if (!this.initialPose) {
@@ -710,6 +717,18 @@ class SharedCity {
     for (let index = 0; index < sim.patrols.length; index++) {
       Object.assign(sim.patrols[index], { officer: undefined }, patrols[index] ?? { active: false });
     }
+  }
+
+  pedestrianInReach() {
+    const player = this.local;
+    if (!player || player.vehicleId || player.interior !== null) return false;
+    const armed = player.weapon === "pistol" || player.weapon === "rifle";
+    for (const actor of this.pedestrians.values()) {
+      if (!actor.hp || separation(player, actor) >= (armed ? 14 : 1.75) || Math.abs(player.y - actor.y) > 0.8) continue;
+      const direction = Math.atan2(player.x - actor.x, player.z - actor.z);
+      if (Math.abs(angleDelta(player.yaw, direction)) < (armed ? 0.32 : 1.07)) return true;
+    }
+    return false;
   }
 
   attackTimer(player, time) {
