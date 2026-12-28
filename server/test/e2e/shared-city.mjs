@@ -553,6 +553,10 @@ async function venues(browser) {
   const destination = await waitState(c.page, 'metro places C at the other station', data => at(data).sceneVersion === 1);
   assert.ok(near(at(destination), { x: 797.55, z: 937.72 }) < 5);
   assert.equal(at(destination).interior, null);
+  await waitState(c.page, 'the other station offers the return trip', data => at(data).interaction?.type === 'metro');
+  await humanPress(c.page, 'e');
+  const returned = await waitState(c.page, 'metro returns C to the original station', data => at(data).sceneVersion === 2);
+  assert.ok(near(at(returned), at(third)) < 5);
 
   await humanPress(b.page, 'e');
   await waitState(b.page, 'observer enters Poddon and renders A', data => at(data).interior === 3 && data.render.players[first.id]);
@@ -828,6 +832,11 @@ async function escape(browser) {
   assert.equal(at(observer).stats.escapes, 0);
   await hold(a.page, ['w'], 550);
   await waitState(a.page, 'the escaped player retains control', data => near(at(data), at(escaped)) > 0.5);
+  await whileHeld(a.page, ['s'], () => waitState(a.page, 'the escaped player walks to the Trump door', data =>
+    at(data).interaction?.type === 'leaveBar'));
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the observer sees the escaped player return to the street', data =>
+    at(data, first.id).interior === null && data.render.players[first.id]);
   evidence.push({ scenario: 'the patrol loses sight indoors and awards the escape once', points: 75 });
 }
 
@@ -982,6 +991,12 @@ async function phoboRoute(browser) {
   assert.equal(at(finish).score, 0);
   assert.equal(at(finish).cucumber, false);
   assert.equal((await state(a.page)).effects.filter(event => event.text?.includes('+500 очков')).length, 1);
+  await walkTo(a.page, { x: 1560, z: 5.2 }, 0.45);
+  await whileHeld(a.page, ['s'], () => waitState(a.page, 'the diner returns downstairs to the PhoBo exit', data =>
+    at(data).interaction?.type === 'leaveBar'));
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the observer sees the diner leave PhoBo', data =>
+    at(data, first.id).interior === null && !data.render.players[first.id]);
   evidence.push({ scenario: 'Poddon to PhoBo through real city input with one achievement award', points: 500, intoxBeforePho: at(before).intox });
 }
 
@@ -1099,9 +1114,48 @@ async function reclaim(browser) {
   evidence.push({ scenario: 'civilian driver reclaims the same car after theft' });
 }
 
+async function weapons(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  await Promise.all([a.page, b.page].map(page => load(page, multiplayer)));
+  await start(a.page);
+  const first = await waitState(a.page, 'the suspect joins on foot', data => at(data)?.wanted === 1);
+  await start(b.page);
+  const second = await waitState(b.page, 'the witness joins on foot', data => at(data)?.wanted === 0);
+  await waitState(a.page, 'the dismounted officer comes into melee range', data => {
+    const officer = ride(data, 'police-1').officer;
+    return officer?.exit >= 0.68 && near(at(data), officer) < 2;
+  });
+  const drop = await whileHeld(a.page, ['f'], () => waitState(b.page, 'a knockout drops the patrol’s baton', data =>
+    data.state.weaponDrops.some(item => item.weapon === 'baton'), 8_000)).catch(async error => {
+    const data = await state(a.page);
+    const { x, z, yaw, wanted, energy, attack } = at(data);
+    throw new Error(`${error.message}. Player ${JSON.stringify({ x, z, yaw, wanted, energy, attack })}, patrol ${JSON.stringify(ride(data, 'police-1').officer)}`, { cause: error });
+  });
+  const baton = drop.state.weaponDrops.find(item => item.weapon === 'baton');
+  if (at(drop).weaponDrop?.id !== baton.id) await walkTo(b.page, baton, 1.15);
+  await waitState(b.page, 'both players can reach the same baton', data =>
+    at(data).weaponDrop?.id === baton.id && at(data, first.id).weaponDrop?.id === baton.id);
+  const batonId = baton.id;
+  await Promise.all([a.page, b.page].map(page => page.keyboard.press('e')));
+  const collected = await waitState(b.page, 'only one player receives the baton', data =>
+    !data.state.weaponDrops.some(item => item.id === batonId) &&
+    [at(data), at(data, first.id)].filter(player => player.weapons.includes('baton')).length === 1);
+  const secondWon = at(collected).weapon === 'baton';
+  const [winner, observer] = secondWon ? [b, a] : [a, b];
+  const winnerId = secondWon ? second.id : first.id;
+  await humanPress(winner.page, 'r');
+  await waitState(observer.page, 'the winner changes to the pistol on both screens', data =>
+    at(data, winnerId).weapon === 'pistol');
+  await humanPress(winner.page, 'Space');
+  await waitState(observer.page, 'the observer sees the winner’s roll', data =>
+    at(data, winnerId).rollUntil > data.state.cityTime && data.render.players[winnerId]?.rollUntil > data.state.cityTime);
+  evidence.push({ scenario: 'patrol baton pickup race, weapon switching and shared roll' });
+}
+
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
   'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute, defense,
-  supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim };
+  supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim, weapons };
 
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
