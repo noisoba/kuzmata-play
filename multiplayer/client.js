@@ -59,6 +59,7 @@ class SharedCity {
   pedestrians = new Map();
   visiblePedestrians = {};
   visibleTalgat = null;
+  visibleSeatTransitions = {};
   laughCue = null;
   vehicles = new Map();
   claimedVehicles = new Map();
@@ -94,6 +95,7 @@ class SharedCity {
         talgat: structuredClone(city.visibleTalgat),
         barAudience: city.barAudience(city.local?.interior),
         portalTask: city.sim?.task,
+        seatTransitions: structuredClone(city.visibleSeatTransitions),
       }),
     });
   }
@@ -238,6 +240,7 @@ class SharedCity {
     this.players.clear();
     this.pedestrians.clear();
     this.visibleTalgat = null;
+    this.visibleSeatTransitions = {};
     this.laughCue = null;
     this.vehicles.clear();
     this.effects.length = 0;
@@ -715,6 +718,7 @@ class SharedCity {
       const index = pose.kind === "tesla" ? 0 : pose.kind === "moped" ? 1 : -1;
       if (index >= 0) {
         const vehicle = sim.vehicles[index];
+        vehicle.cityId = id;
         vehicle.state = this.vehiclePose(pose, vehicle.civilian);
         vehicle.previousPose = vehicle.state;
         if (id === local.vehicleId) sim.selectedVehicle = index;
@@ -722,7 +726,7 @@ class SharedCity {
           (pose.kind === "traffic" && (pose.claimed || pose.damage.burningAt !== undefined))) {
         let vehicle = this.claimedVehicles.get(id);
         if (!vehicle) {
-          vehicle = { isPickup: pose.kind === "pickup", isPatrol: pose.kind === "police", isSwat: pose.unit === "swat" };
+          vehicle = { cityId: id, isPickup: pose.kind === "pickup", isPatrol: pose.kind === "police", isSwat: pose.unit === "swat" };
           if (pose.kind === "traffic") vehicle.civilian = { ...pose, id, kind: pose.model, dimensions: this.vehicleDimensions[pose.model] };
           this.claimedVehicles.set(id, vehicle);
         }

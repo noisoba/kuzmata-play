@@ -544,3 +544,23 @@ test('a guest counters the attacker and another guest reports the fight personal
   assert.equal(world.snapshot('same').players.observer.wanted, 0)
   assert.deepEqual(notices, [['attacker']])
 })
+
+test('a wanted metro rider keeps the chase and gets reinforcements at the destination', async () => {
+  const map = await loadCityMap()
+  const world = new CityWorld(map, undefined, { spawns: [
+    { ...point(321.94, 374.17), wanted: 3 }, point(323, 374),
+  ] })
+  world.join('rider')
+  world.join('observer')
+  run(world, 1)
+  world.action('rider', { type: 'metro', index: 0, sceneVersion: 0 })
+  run(world, 1)
+  const state = world.snapshot('same')
+  const rider = state.players.rider
+  assert.ok(distance(rider, map.metro[1]) < 4)
+  assert.ok(distance(rider, { x: rider.chaseX, z: rider.chaseZ }) < 0.01)
+  assert.equal(rider.wanted, 3)
+  assert.equal(rider.stats.escapes, 0)
+  assert.ok(Object.values(state.vehicles).some(car => car.target === 'rider' && distance(car, rider) < 85))
+  assert.equal(state.players.observer.wanted, 0)
+})

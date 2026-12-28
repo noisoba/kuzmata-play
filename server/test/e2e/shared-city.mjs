@@ -553,10 +553,15 @@ async function venues(browser) {
   const destination = await waitState(c.page, 'metro places C at the other station', data => at(data).sceneVersion === 1);
   assert.ok(near(at(destination), { x: 797.55, z: 937.72 }) < 5);
   assert.equal(at(destination).interior, null);
+  assert.equal(at(destination).wanted, 3);
+  await waitState(b.page, 'only the metro passenger retains wanted after the trip', data =>
+    at(data, third.id).sceneVersion === 1 && at(data, third.id).wanted === 3 && at(data).wanted === 0 &&
+    Object.values(data.state.vehicles).some(car => car.target === third.id && near(car, at(data, third.id)) < 85));
   await waitState(c.page, 'the other station offers the return trip', data => at(data).interaction?.type === 'metro');
   await humanPress(c.page, 'e');
   const returned = await waitState(c.page, 'metro returns C to the original station', data => at(data).sceneVersion === 2);
   assert.ok(near(at(returned), at(third)) < 5);
+  assert.equal(at(returned).wanted, 3);
 
   await humanPress(b.page, 'e');
   await waitState(b.page, 'observer enters Poddon and renders A', data => at(data).interior === 3 && data.render.players[first.id]);
@@ -697,10 +702,19 @@ async function controls(browser) {
   const stopped = await waitState(a.page, 'lifting the finger releases foot input', data => at(data).moving < 0.08);
   assert.ok(near(at(stopped), at(first)) < 2);
 
+  const doorOnBothScreens = (id, type, side) => Promise.all([a.page, b.page].map(page =>
+    waitState(page, 'both cameras see the same seat transition and open door', data => {
+      const animation = data.render.seatTransitions?.[id];
+      return animation?.vehicleId === 'tesla-1' && animation.type === type && animation.side === side && animation.doorOpen;
+    })));
+  const driverBoards = doorOnBothScreens(first.id, 'enter', -1);
   await a.page.locator('#interact').click();
+  await driverBoards;
   await waitState(a.page, 'the screen action seats the driver', data => at(data).seat === 'driver' && at(data).vehicleId === 'tesla-1');
   await b.page.bringToFront();
+  const passengerBoards = doorOnBothScreens(second.id, 'enter', 1);
   await b.page.locator('#interact').click();
+  await passengerBoards;
   await waitState(b.page, 'the screen action seats the passenger', data => at(data).seat === 'passenger' && at(data).vehicleId === 'tesla-1');
   const aligned = data => Math.abs(angleDelta(data.render.viewYaw, ride(data, 'tesla-1').yaw)) < 0.08;
   const passengerCamera = (await waitState(b.page, 'passenger camera settles after boarding', aligned)).render.viewYaw;
@@ -719,7 +733,19 @@ async function controls(browser) {
     ride(data, 'tesla-1').speed < -1));
   await waitState(b.page, 'lifting the finger releases reverse throttle', data => ride(data, 'tesla-1').throttle === 0);
   await capture([a.page, b.page], 'touch-and-cameras');
-  evidence.push({ scenario: 'touch controls, shared drive and independent foot and vehicle cameras' });
+  await waitState(b.page, 'the passenger can leave the stopped Tesla', data => Math.abs(ride(data, 'tesla-1').speed) < 0.6);
+  await b.page.bringToFront();
+  const passengerExits = doorOnBothScreens(second.id, 'exit', 1);
+  await b.page.locator('#interact').click();
+  await passengerExits;
+  await waitState(a.page, 'the passenger is on foot and the exit animation finishes', data =>
+    !at(data, second.id).vehicleId && !data.render.seatTransitions?.[second.id]);
+  await whileTouchPressed(b.page, '[data-input="roll"]', () => waitState(a.page, 'the touchscreen roll reaches the other camera', data =>
+    at(data, second.id).rollUntil > data.state.cityTime));
+  await waitState(b.page, 'the roll ends before the next attack', data => at(data).rollUntil <= data.state.cityTime);
+  await whileTouchPressed(b.page, '[data-input="hit"]', () => waitState(a.page, 'the touchscreen attack reaches the other camera', data =>
+    at(data, second.id).attack?.weapon === 'fists'));
+  evidence.push({ scenario: 'touch controls, shared seats and doors, cameras, roll and attack' });
 }
 
 async function swat(browser) {
@@ -771,6 +797,9 @@ async function talgat(browser) {
     data.render.talgat?.hp === 0 && data.render.talgat.fans.length > 0);
   const fan = fight.render.talgat.fans[0];
   await waitState(b.page, 'the attacker sees the same fan', data => data.render.talgat?.fans.includes(fan));
+  const retaliation = await waitState(a.page, 'a fan retaliates against the attacker only', data =>
+    at(data, observed.id).energy < 95 && data.state.talgat.fans.some(actor => actor.punch));
+  assert.equal(at(retaliation).energy, 100);
   const c = await pageFor(browser, 60);
   const late = await join(c.page);
   assert.equal(late.state.talgat.hit.time, fight.state.talgat.hit.time);
@@ -1104,7 +1133,12 @@ async function courier(browser) {
   const thief = await join(a.page);
   const left = await join(b.page);
   const right = await join(c.page);
+  const mounted = Promise.all([a.page, b.page].map(page => waitState(page, 'both cameras see the moped mount', data => {
+    const transition = data.render.seatTransitions?.[thief.id];
+    return transition?.type === 'enter' && transition.vehicleId === 'moped-1';
+  })));
   await humanPress(a.page, 'e');
+  await mounted;
   const spill = await waitState(b.page, 'moped theft spills the courier order', data =>
     ride(data, 'moped-1').driver === thief.id && data.state.civilians.some(driver =>
       driver.vehicleId === 'moped-1' && driver.courier) && at(data).foodDrop);
@@ -1168,43 +1202,46 @@ async function theft(browser) {
   evidence.push({ scenario: 'pickup and active patrol theft with independent wanted levels' });
 }
 
-async function weapons(browser) {
+async function weapons(browser, { weapon = 'baton', wanted = 1, patrolId = 'police-1', nextWeapon = 'pistol' } = {}) {
   const a = await pageFor(browser);
   const b = await pageFor(browser);
   await Promise.all([a.page, b.page].map(page => load(page, multiplayer)));
   await start(a.page);
-  const first = await waitState(a.page, 'the suspect joins on foot', data => at(data)?.wanted === 1);
+  const first = await waitState(a.page, 'the suspect joins on foot', data => at(data)?.wanted === wanted);
   await start(b.page);
   const second = await waitState(b.page, 'the witness joins on foot', data => at(data)?.wanted === 0);
-  await waitState(a.page, 'the dismounted officer comes into melee range', data => {
-    const officer = ride(data, 'police-1').officer;
+  if (weapon === 'rifle') {
+    await humanPress(a.page, 'r');
+    await waitState(a.page, 'the suspect equips the pistol', data => at(data).weapon === 'pistol');
+  }
+  await waitState(a.page, 'the dismounted officer comes within reach', data => {
+    const officer = ride(data, patrolId)?.officer;
     return officer?.exit >= 0.68 && near(at(data), officer) < 2;
   });
-  const drop = await whileHeld(a.page, ['f'], () => waitState(b.page, 'a knockout drops the patrol’s baton', data =>
-    data.state.weaponDrops.some(item => item.weapon === 'baton'), 8_000)).catch(async error => {
+  const drop = await whileHeld(a.page, ['f'], () => waitState(b.page, 'a knockout drops the officer’s weapon', data =>
+    data.state.weaponDrops.some(item => item.weapon === weapon), 8_000)).catch(async error => {
     const data = await state(a.page);
     const { x, z, yaw, wanted, energy, attack } = at(data);
-    throw new Error(`${error.message}. Player ${JSON.stringify({ x, z, yaw, wanted, energy, attack })}, patrol ${JSON.stringify(ride(data, 'police-1').officer)}`, { cause: error });
+    throw new Error(`${error.message}. Player ${JSON.stringify({ x, z, yaw, wanted, energy, attack })}, patrol ${JSON.stringify(ride(data, patrolId)?.officer)}`, { cause: error });
   });
-  const baton = drop.state.weaponDrops.find(item => item.weapon === 'baton');
-  if (at(drop).weaponDrop?.id !== baton.id) await walkTo(b.page, baton, 1.15);
-  await waitState(b.page, 'both players can reach the same baton', data =>
-    at(data).weaponDrop?.id === baton.id && at(data, first.id).weaponDrop?.id === baton.id);
-  const batonId = baton.id;
+  const item = drop.state.weaponDrops.find(item => item.weapon === weapon);
+  if (at(drop).weaponDrop?.id !== item.id) await walkTo(b.page, item, 1.15);
+  await waitState(b.page, 'both players can reach the same item', data =>
+    at(data).weaponDrop?.id === item.id && at(data, first.id).weaponDrop?.id === item.id);
   await Promise.all([a.page, b.page].map(page => page.keyboard.press('e')));
-  const collected = await waitState(b.page, 'only one player receives the baton', data =>
-    !data.state.weaponDrops.some(item => item.id === batonId) &&
-    [at(data), at(data, first.id)].filter(player => player.weapons.includes('baton')).length === 1);
-  const secondWon = at(collected).weapon === 'baton';
+  const collected = await waitState(b.page, 'only one player receives the weapon', data =>
+    !data.state.weaponDrops.some(drop => drop.id === item.id) &&
+    [at(data), at(data, first.id)].filter(player => player.weapons.includes(weapon)).length === 1);
+  const secondWon = at(collected).weapon === weapon;
   const [winner, observer] = secondWon ? [b, a] : [a, b];
   const winnerId = secondWon ? second.id : first.id;
   await humanPress(winner.page, 'r');
-  await waitState(observer.page, 'the winner changes to the pistol on both screens', data =>
-    at(data, winnerId).weapon === 'pistol');
+  await waitState(observer.page, 'the winner changes weapons on both screens', data =>
+    at(data, winnerId).weapon === nextWeapon);
   await humanPress(winner.page, 'Space');
   await waitState(observer.page, 'the observer sees the winner’s roll', data =>
     at(data, winnerId).rollUntil > data.state.cityTime && data.render.players[winnerId]?.rollUntil > data.state.cityTime);
-  evidence.push({ scenario: 'patrol baton pickup race, weapon switching and shared roll' });
+  evidence.push({ scenario: `${weapon} pickup race, weapon switching and shared roll` });
 }
 
 async function profile(browser) {
@@ -1227,6 +1264,19 @@ async function profile(browser) {
     return player?.playerName === 'Игрок_в_Тбилиси' &&
       player.capColor === outfit.capColor && player.jacketColor === outfit.jacketColor;
   });
+  const observerTask = await b.page.locator('#task-detail').textContent();
+  for (const id of ['vera-drive', 'heroes-drive']) {
+    await humanPress(a.page, 'q');
+    await a.page.locator(`#${id}`).click();
+    await a.page.locator('#toast').filter({ hasText: 'Маршрут ·' }).waitFor({ state: 'visible' });
+    await humanPress(a.page, 'q');
+    await a.page.locator(`#${id}`).filter({ hasText: 'Завершить маршрут' }).click();
+    await a.page.locator('#toast').filter({ hasText: 'Маршрут завершён' }).waitFor({ state: 'visible' });
+  }
+  await humanPress(a.page, 'q');
+  await a.page.locator('[data-bar="0"]').click();
+  await a.page.locator('#toast').filter({ hasText: 'Маршрут · Трамп' }).waitFor({ state: 'visible' });
+  assert.equal(await b.page.locator('#task-detail').textContent(), observerTask);
   await humanPress(a.page, 'Escape');
   await a.page.locator('#continue').waitFor();
   const paused = await state(a.page);
@@ -1289,13 +1339,26 @@ async function barFight(browser) {
   assert.ok(!reported.effects.some(event => event.text === 'Посетитель вызвал полицию'));
   await waitState(a.page, 'the attacker receives the witness notice', data =>
     data.effects.filter(event => event.text === 'Посетитель вызвал полицию').length === 1);
+  const luca = b.page.getByRole('button', { name: /Лука|Luka/ });
+  await humanPress(b.page, 'e');
+  await b.page.locator('#pool-choose').waitFor();
+  assert.equal(await luca.count(), 0);
+  await b.page.locator('#close').click();
+  await walkTo(a.page, { x: 1439.15, z: 0 }, 0.4);
+  await walkTo(a.page, { x: 1439.15, z: 4.25 }, 0.4);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the guest ends the fight when the attacker leaves', data =>
+    at(data, first.id).interior === null &&
+    data.state.guests[1].some(guest => guest.poolPlayer?.name === 'Лука' && guest.hp > 0 && guest.fightAt === undefined));
+  await humanPress(b.page, 'e');
+  await luca.waitFor();
   evidence.push({ scenario: 'shared bar fight and counterattack with an individual witness report' });
 }
 
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
   'bar-reaction': barReaction, 'pool-finish': poolFinish, 'pool-talgat': poolTalgat, 'phobo-route': phoboRoute, defense, 'portal-route': portalRoute,
   supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim, weapons, profile,
-  'bar-fight': barFight, theft };
+  'bar-fight': barFight, theft, rifle: browser => weapons(browser, { weapon: 'rifle', wanted: 5, patrolId: 'police-5', nextWeapon: 'fists' }) };
 const normalParkingScenarios = new Set(['controls', 'profile']);
 
 async function stopPair(city) {

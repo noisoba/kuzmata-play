@@ -28,6 +28,17 @@ type VehicleKind = 'tesla' | 'moped' | 'traffic' | 'police' | 'pickup'
 type Model = TrafficModel | 'moped' | 'patrol' | 'pickup'
 type Seat = '' | 'driver' | 'passenger'
 
+interface SeatTransition {
+  type: 'enter' | 'exit'
+  vehicleId: string
+  startedAt: number
+  duration: number
+  side: number
+  width: number
+  outside: Pose
+  mopedFrom?: Pose
+}
+
 interface Input {
   throttle: number
   steer: number
@@ -51,6 +62,7 @@ interface Player extends Pose, Outfit, Visit {
   lastInput: number
   vehicleId: string
   seat: Seat
+  seatTransition?: SeatTransition
   wanted: number
   lastSeen: number
   lastKnown: Point
@@ -462,6 +474,8 @@ export class CityWorld {
       if (!spot) return
       this.#release(id, player)
       Object.assign(player, spot, { yaw: car.yaw })
+      this.#transitionSeat(player, car, 'exit', player, side)
+      this.playerEvent([id], { kind: 'vehicleExit' })
       return
     }
     if ((type !== 'drive' && type !== 'ride') || player.vehicleId) return
@@ -474,6 +488,7 @@ export class CityWorld {
     if (!car || !this.#seatReachable(player, car)) return
     const seat = type === 'drive' ? 'driver' : 'passenger'
     if (car[seat] || (seat === 'passenger' && car.kind !== 'tesla')) return
+    this.#transitionSeat(player, car, 'enter', player, seat === 'driver' ? -1 : 1)
     car[seat] = id
     player.vehicleId = car.id
     player.seat = seat
@@ -490,6 +505,21 @@ export class CityWorld {
         this.#clearTarget(car)
       }
     }
+  }
+
+  #transitionSeat(player: Player, car: Vehicle, type: SeatTransition['type'], outside: Pose, seatSide: number) {
+    const moped = car.kind === 'moped'
+    const place = { x: outside.x, z: outside.z, yaw: outside.yaw }
+    const lateral = (place.x - car.x) * Math.cos(car.yaw) - (place.z - car.z) * Math.sin(car.yaw)
+    const side = type === 'exit' && Math.abs(lateral) > 0.5 ? Math.sign(lateral) : seatSide
+    player.seatTransition = {
+      type, vehicleId: car.id, startedAt: this.tick / SIMULATION_HZ, duration: moped ? 0.32 : 0.72,
+      side, width: car.w / 2, outside: place,
+      mopedFrom: moped ? type === 'enter' ? place : { x: car.x, z: car.z, yaw: car.yaw } : undefined,
+    }
+    if (!moped) this.playerEvent(this.#streetAudience(car, 42), {
+      kind: 'carDoor', vehicleId: car.id, position: { x: car.x, z: car.z },
+    })
   }
 
   #ejectCivilian(id: string, car: Vehicle) {
@@ -1013,18 +1043,24 @@ export class CityWorld {
     }
     if (type === 'metro') {
       const stop = this.map.metro[1 - index]
-      const spot = this.#outdoorLanding(stop, [1.8, 2.6, 3.3], [0, 1, -1, 1.7, -1.7])
+      const spot = this.#outdoorLanding(stop, [1.8, 2.6, 3.3], [0, 1, -1, 1.7, -1.7], point =>
+        ![...this.#vehicles.values()].some(car => car.officer?.hp && distance(car.officer, point) < 1.2))
       if (!spot) {
         this.playerEvent([id], { kind: 'notice', text: 'Выход занят · попробуй ещё раз' })
         return
       }
       this.#relocate(player, spot, null)
+      let reinforced = false
       if (player.wanted) {
+        player.chaseCenter = spot
         player.lastKnown = spot
         player.lastSeen = this.tick
+        player.sawSuspect = true
         player.searchTime = 0
+        player.arrestTicks = 0
+        if (player.wanted >= 3) reinforced = this.#respondAtStation(id, player.wanted, spot)
       }
-      this.playerEvent([id], { kind: 'info', text: `Метро · ${stop.name}` })
+      this.playerEvent([id], { kind: 'info', text: `Метро · ${stop.name}${reinforced ? ' · полиция у выхода!' : ''}` })
     }
   }
 
@@ -1035,11 +1071,11 @@ export class CityWorld {
     return action
   }
 
-  #outdoorLanding(door: Pose, depths: number[], sides: number[]) {
+  #outdoorLanding(door: Pose, depths: number[], sides: number[], available = (_point: Point) => true) {
     for (const depth of depths) {
       for (const side of sides) {
         const spot = offset(door, side, depth)
-        if (this.#canStand(spot, 0.43)) return { ...spot, yaw: angle(door.yaw + Math.PI) }
+        if (this.#canStand(spot, 0.43) && available(spot)) return { ...spot, yaw: angle(door.yaw + Math.PI) }
       }
     }
   }
@@ -1054,6 +1090,7 @@ export class CityWorld {
   #relocate(player: Player, pose: Pose, interior: number | null) {
     Object.assign(player, pose, { interior })
     this.#resetMotion(player)
+    player.seatTransition = undefined
     player.barReaction = undefined
     player.barCounterHit = undefined
     player.sceneVersion++
@@ -1125,6 +1162,7 @@ export class CityWorld {
     if (car && player.seat && car[player.seat] === id) car[player.seat] = ''
     player.vehicleId = ''
     player.seat = ''
+    player.seatTransition = undefined
     player.input = { ...IDLE, yaw: player.yaw }
     player.lastInput = -Infinity
     player.speedingTicks = 0
@@ -1640,6 +1678,28 @@ export class CityWorld {
     }
   }
 
+  #respondAtStation(id: string, wanted: number, destination: Point) {
+    const unit = wanted === this.map.police.levels.length - 1 ? 'swat' : 'patrol'
+    const assigned = [...this.#vehicles.values()].filter(car => car.target === id)
+    const distant = assigned.filter(car => distance(car, destination) > 85)
+    const nearby = [...this.#vehicles.values()].filter(car => car.unit === unit && !car.target && !car.claimed &&
+      car.damage.burningAt === undefined && car.officer?.hp !== 0 && distance(car, destination) <= 85)
+      .sort((a, b) => distance(a, destination) - distance(b, destination))
+    let reinforced = false
+    const responses = Math.min(wanted === 3 ? 1 : 2, wanted - assigned.length + distant.length)
+    for (let index = 0; index < responses; index++) {
+      const reserve = nearby.shift() ?? this.#reinforcement(unit, destination)
+      if (!reserve) break
+      const previous = distant.shift()
+      if (previous) this.#clearTarget(previous)
+      reserve.target = id
+      reserve.planAt = 0
+      if (reserve.officer) reserve.officer.returningAt = undefined
+      reinforced = true
+    }
+    return reinforced
+  }
+
   #endPursuit(id: string, player: Player) {
     player.wanted = player.heat = player.arrestTicks = player.searchTime = 0
     player.sawSuspect = false
@@ -1860,6 +1920,8 @@ export class CityWorld {
         x: quantize(player.x), z: quantize(player.z), yaw: quantize(player.yaw),
         y: quantize(player.interior === null ? this.map.height(player.x, player.z) : this.map.interiorHeight(player.interior, player)),
         vehicleId: player.vehicleId, seat: player.seat, wanted: player.wanted,
+        seatTransition: player.seatTransition && this.tick / SIMULATION_HZ < player.seatTransition.startedAt + player.seatTransition.duration
+          ? player.seatTransition : undefined,
         capColor: player.capColor, jacketColor: player.jacketColor, playerName: player.playerName,
         moving: quantize(Math.hypot(player.velocity.x, player.velocity.z) / (player.interior === null ? RUN_SPEED : 2.68), 100),
         interior: player.interior, sceneVersion: player.sceneVersion,

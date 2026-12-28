@@ -134,7 +134,7 @@ const rendererHooks = [
     "!e.sharedCity&&this.combatRoom!==null&&this.bar(this.combatRoom).people.stepCombat(e,t)"],
   ["we?.key===`beer`&&e.barLaughter&&u!==null", "we?.key===`beer`&&e.barLaughter&&(!e.sharedCity||e.barLaughter.playerId===e.sharedCity.room?.sessionId)&&u!==null"],
   ["this.skyDome.position.copy(this.camera.position),!this.sun.castShadow",
-    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(n?this.stageHero:this.hero,e.sharedCity.outfit),!n&&updateSharedCityActors(this,e.sharedCity,t,{...sharedNameRendering,mopedModel:this.claimedTraffic.get(e.vehicles[1])?.model.root,placeMopedRider:Df,floorAt:u===null?null:this.bar(u).people.floorAt,menu:ge})),!this.sun.castShadow"],
+    "this.skyDome.position.copy(this.camera.position),e.sharedCity&&(applyKuzmaOutfit(n?this.stageHero:this.hero,e.sharedCity.outfit),!n&&updateSharedCityActors(this,e.sharedCity,t,{...sharedNameRendering,mopedModel:this.claimedTraffic.get(e.vehicles[1])?.model.root,placeMopedRider:Df,poseMopedTransition:Of,offsetVehicle:K,smoothstep:G.smoothstep,lerp:G.lerp,wrapAngle:Tn,floorAt:u===null?null:this.bar(u).people.floorAt,menu:ge})),!this.sun.castShadow"],
 ];
 
 let html = await readFile(resolve(project, "index.html"), "utf8");
