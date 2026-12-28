@@ -7,6 +7,7 @@ export const MAP_VERSION = '202612271701'
 
 export interface InitialPlacement {
   spawn?: Pose
+  routeStart?: number
   spawns?: Array<Pose & { interior?: number; wanted?: number }>
   vehicles?: Record<string, Pose & { parked?: boolean }>
 }

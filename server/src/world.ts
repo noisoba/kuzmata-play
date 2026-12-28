@@ -286,7 +286,7 @@ export class CityWorld {
     this.#placement = placement
     this.#spawn = placement?.spawn ?? map.spawn
     this.#colliders = new StaticCity(map)
-    this.#portals = new Portals(map.portals, map.combat?.guardOffsets ?? [])
+    this.#portals = new Portals(map.portals, map.combat?.guardOffsets ?? [], placement?.routeStart)
     this.#pedestrians = new Pedestrians(map.sidewalks ?? [])
     if (map.talgat) this.#talgat = new TalgatEncounter(map.talgat)
     this.#guests = map.guests?.map((guests, index) => guests.map((guest, id) => ({

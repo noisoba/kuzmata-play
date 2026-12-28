@@ -900,31 +900,31 @@ async function barReaction(browser) {
   evidence.push({ scenario: 'shared bar laughter, hush and late join without repeating the burp' });
 }
 
-async function poolFinish(browser) {
+async function poolFinish(browser, {
+  bar = 0, name = 'Гио', opponentLabel = /Гио|Gio/, resultLabel = /Гио выиграл|Gio wins|Gio won/,
+  approach = [[1397.4, 0.6, 0.35], [1396.07, -0.45, 0.2], [1396.07, -6.8, 0.35], [1399.7, -7.2, 0.4]],
+} = {}) {
   const a = await pageFor(browser);
   const b = await pageFor(browser);
   const first = await join(a.page);
   await join(b.page);
   await humanPress(a.page, 'e');
-  await a.page.getByRole('button', { name: /Гио|Gio/ }).click();
-  await waitState(a.page, 'Gio and the full rack start at the shared table', data =>
-    data.state.tables[0]?.owner === first.id && data.state.tables[0].opponent.name === 'Гио');
+  await a.page.getByRole('button', { name: opponentLabel }).click();
+  await waitState(a.page, 'the opponent and the full rack start at the shared table', data =>
+    data.state.tables[bar]?.owner === first.id && data.state.tables[bar].opponent.name === name);
   await a.page.locator('#pool-shoot').click();
   const broken = await waitState(b.page, 'the break sinks two balls and leaves the player at the table', data => {
-    const table = data.state.tables[0];
+    const table = data.state.tables[bar];
     return table?.shots === 1 && !table.rolling && table.turn === 0 && table.balls[2].sunk && table.balls[15].sunk;
   });
 
   await humanPress(b.page, 'e');
-  await waitState(b.page, 'the spectator enters Trump after the break', data => at(data).interior === 0);
-  await walkTo(b.page, { x: 1397.4, z: 0.6 }, 0.35);
-  await walkTo(b.page, { x: 1396.07, z: -0.45 }, 0.2);
-  await walkTo(b.page, { x: 1396.07, z: -6.8 }, 0.35);
-  await walkTo(b.page, { x: 1399.7, z: -7.2 }, 0.4);
-  await waitState(b.page, 'the spectator reaches the upstairs table', data => at(data).interaction?.type === 'pool');
+  await waitState(b.page, 'the spectator enters the bar after the break', data => at(data).interior === bar);
+  for (const [x, z, tolerance] of approach) await walkTo(b.page, { x, z }, tolerance);
+  await waitState(b.page, 'the spectator reaches the table', data => at(data).interaction?.type === 'pool');
   await humanPress(b.page, 'e');
-  await b.page.locator('#pool-right').filter({ hasText: /Гио|Gio/ }).waitFor();
-  assert.deepEqual((await state(b.page)).state.tables[0].balls, broken.state.tables[0].balls);
+  await b.page.locator('#pool-right').filter({ hasText: opponentLabel }).waitFor();
+  assert.deepEqual((await state(b.page)).state.tables[bar].balls, broken.state.tables[bar].balls);
 
   await a.page.bringToFront();
   await a.page.locator('#pool-table').focus();
@@ -932,15 +932,22 @@ async function poolFinish(browser) {
   await a.page.locator('#pool-power').press('End');
   await a.page.locator('#pool-shoot').click();
   const results = await Promise.all([a.page, b.page].map(page => waitState(page, 'the early eight ends the match', data => {
-    const table = data.state.tables[0];
+    const table = data.state.tables[bar];
     return table?.winner === 1 && table.shots === 2 && table.balls[8].sunk;
   })));
-  assert.deepEqual(results[0].state.tables[0].balls, results[1].state.tables[0].balls);
+  assert.deepEqual(results[0].state.tables[bar].balls, results[1].state.tables[bar].balls);
   for (const page of [a.page, b.page]) {
-    await page.locator('#pool-win-title').filter({ hasText: /Гио выиграл|Gio wins|Gio won/ }).waitFor();
+    await page.locator('#pool-win-title').filter({ hasText: resultLabel }).waitFor();
   }
-  await capture([a.page, b.page], 'same-pool-result');
-  evidence.push({ scenario: 'spectator enters after the break and both see Gio win the match', shots: 2 });
+  await capture([a.page, b.page], `same-pool-result-${bar}`);
+  evidence.push({ scenario: `spectator enters after the break and both see ${name} win the match`, shots: 2 });
+}
+
+function poolTalgat(browser) {
+  return poolFinish(browser, {
+    bar: 1, name: 'Талгат', opponentLabel: /Талгат|Talgat/, resultLabel: /Талгат выиграл|Talgat wins|Talgat won/,
+    approach: [[1440.75, 2.4, 0.3]],
+  });
 }
 
 async function phoboRoute(browser) {
@@ -1037,6 +1044,31 @@ async function defense(browser) {
   evidence.push({ scenario: 'two defense waves, late join and rewards for both contributors', combinedPoints: 380 });
 }
 
+async function portalRoute(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  const before = await waitState(b.page, 'the second courtyard starts its own encounter', data =>
+    data.state.portals.task.portal === 3 && data.render.portalTask?.portal === 0 &&
+    data.state.portals.guards.filter(guard => guard.portal === 0).length === 3);
+  const guards = before.state.portals.guards.filter(guard => guard.portal === 0).map(guard => guard.id);
+  await hold(b.page, ['s'], 1250);
+  const leg = await whileHeld(a.page, ['f'], () => waitState(b.page, 'the route advances to the existing second encounter', data =>
+    data.state.portals.owned.includes(3) && data.state.portals.task.kind === 'route' && data.state.portals.task.leg === 1));
+  assert.equal(leg.state.portals.task.portal, 0);
+  assert.deepEqual(leg.state.portals.guards.filter(guard => guard.portal === 0).map(guard => guard.id), guards);
+  assert.equal(at(leg, first.id).score, 180);
+  await walkWaypoints(a.page, [[408.5, 325]]);
+  const finish = await whileHeld(a.page, ['f'], () => waitState(b.page, 'both clients complete the two-leg route', data =>
+    data.state.portals.owned.includes(0) && data.state.portals.task.kind !== 'route' && at(data, first.id).score === 480));
+  assert.equal(at(finish).score, 0);
+  assert.equal(at(finish, first.id).combo, 2);
+  await waitState(a.page, 'the second capture brings up the next objective', data =>
+    data.render.portalTask?.portal === finish.state.portals.task.portal && at(data).score === 480);
+  evidence.push({ scenario: 'both legs of the shared portal route with an already active destination', points: 480 });
+}
+
 async function doors(browser, index, name) {
   const a = await pageFor(browser);
   const b = await pageFor(browser);
@@ -1112,6 +1144,28 @@ async function reclaim(browser) {
   await waitState(a.page, 'the thief receives the reclaim notice', data =>
     data.effects.some(event => event.text === 'Водитель забрал свою машину'));
   evidence.push({ scenario: 'civilian driver reclaims the same car after theft' });
+}
+
+async function theft(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  const second = await join(b.page);
+  await humanPress(b.page, 'e');
+  await waitState(a.page, 'pickup theft assigns the parked patrol to the pickup driver', data =>
+    ride(data, 'pickup-1').driver === second.id && at(data, second.id).wanted === 1 &&
+    ride(data, 'police-1').target === second.id && at(data).wanted === 0);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the stolen patrol becomes a player vehicle and stops pursuing', data =>
+    ride(data, 'police-1').claimed && ride(data, 'police-1').driver === first.id &&
+    !ride(data, 'police-1').target && at(data, first.id).wanted === 2 &&
+    at(data).vehicleId === 'pickup-1' && at(data).wanted === 1);
+  await whileHeld(a.page, ['w'], () => waitState(b.page, 'the other player sees the stolen patrol move', data =>
+    ride(data, 'police-1').speed > 1.8 && data.render.vehicles['police-1']?.driver === first.id));
+  await humanPress(b.page, 'e');
+  await waitState(a.page, 'the pickup can be left without removing the stolen patrol', data =>
+    !ride(data, 'pickup-1').driver && !at(data, second.id).vehicleId && ride(data, 'police-1').driver === first.id);
+  evidence.push({ scenario: 'pickup and active patrol theft with independent wanted levels' });
 }
 
 async function weapons(browser) {
@@ -1239,9 +1293,9 @@ async function barFight(browser) {
 }
 
 const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck,
-  'bar-reaction': barReaction, 'pool-finish': poolFinish, 'phobo-route': phoboRoute, defense,
+  'bar-reaction': barReaction, 'pool-finish': poolFinish, 'pool-talgat': poolTalgat, 'phobo-route': phoboRoute, defense, 'portal-route': portalRoute,
   supertramp: browser => doors(browser, 1, 'Supertramp'), buro: browser => doors(browser, 2, 'Buro'), courier, reclaim, weapons, profile,
-  'bar-fight': barFight };
+  'bar-fight': barFight, theft };
 const normalParkingScenarios = new Set(['controls', 'profile']);
 
 async function stopPair(city) {

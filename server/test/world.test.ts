@@ -503,15 +503,20 @@ test('portal objectives track nearby fights, defense reinforcements, and both le
   assert.deepEqual(portals.task, { portal: 2, kind: 'route', leg: 0, defending: false })
 
   visit('a', 2)
+  visit('b', 4)
   step()
+  assert.equal(portals.focus(players.get('b')!).kind, 'defend')
   finishWave('a', 2)
+  assert.deepEqual(portals.task, { portal: 4, kind: 'route', leg: 1, defending: false })
+  visit('b', 5)
+  finishWave('b', 5)
   assert.deepEqual(portals.task, { portal: 4, kind: 'route', leg: 1, defending: false })
   visit('a', 4)
   step()
   finishWave('a', 4)
   assert.equal(portals.task.kind, 'capture')
   assert.equal(portals.task.leg, 0)
-  assert.deepEqual(portals.snapshot().owned, [0, 1, 2, 4])
+  assert.deepEqual(portals.snapshot().owned, [0, 1, 2, 4, 5])
 })
 
 test('a guest counters the attacker and another guest reports the fight personally', async () => {

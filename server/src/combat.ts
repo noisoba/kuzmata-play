@@ -69,11 +69,15 @@ export class Portals {
   #taskCount = 0
   task: Task = { portal: 0, kind: 'capture', leg: 0, defending: false }
 
-  constructor(points: Point[], offsets: Point[]) {
+  constructor(points: Point[], offsets: Point[], routeStart?: number) {
     this.#map = points
     this.#offsets = [...offsets, ...[2.3, 3.3, 4.6, 5.4, 6.6].flatMap(radius =>
       Array.from({ length: 12 }, (_, index) => ({ x: radius * Math.cos(index * Math.PI / 6), z: radius * Math.sin(index * Math.PI / 6) }))) ]
     this.#encounters = points.map((_, index) => ({ index, guards: [], contributors: new Set(), owned: false }))
+    if (routeStart !== undefined && Number.isInteger(routeStart) && this.#encounters[routeStart]) {
+      this.task = { portal: routeStart, kind: 'route', leg: 0, defending: false }
+      this.#taskCount = 2
+    }
   }
 
   #spawn(index: number, count: number, context: PortalContext) {
@@ -192,6 +196,7 @@ export class Portals {
     encounter.owned = true
     context.capture(encounter.index, encounter.contributors)
     const task = encounter.task
+    if (this.task.kind === 'route' && task !== this.task) return
     const routeLeg = task.kind === 'route' && task.leg === 0
     const successors = this.#encounters.map((_, index) => (encounter.index + index + 1) % this.#encounters.length).slice(0, -1)
     const free = successors.filter(index => !this.#encounters[index].owned)
@@ -199,9 +204,14 @@ export class Portals {
     const next = free[0] ?? successors[0] ?? encounter.index
     const candidate = this.#encounters[next]
     if (candidate.owned) Object.assign(candidate, { owned: false, task: undefined, guards: [], contributors: new Set() })
+    if (routeLeg) {
+      this.task = { portal: next, kind: 'route', leg: 1, defending: false }
+      if (candidate.task) candidate.task = this.task
+      return
+    }
     const kinds: TaskKind[] = ['capture', 'defend', 'route']
-    this.task = candidate.task ?? { portal: next, kind: routeLeg ? 'route' : kinds[++this.#taskCount % kinds.length],
-      leg: routeLeg ? 1 : 0, defending: false }
+    const kind = kinds[++this.#taskCount % kinds.length]
+    this.task = candidate.task ?? { portal: next, kind, leg: 0, defending: false }
   }
 
   snapshot() {
