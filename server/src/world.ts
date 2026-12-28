@@ -318,7 +318,7 @@ export class CityWorld {
     const { w, d, mass, axle } = MODELS[model]
     const initial = this.#placement?.vehicles?.[id]
     const initialPose = initial ?? pose
-    if (kind === 'traffic' && initial?.parked === true) route = undefined
+    if (initial?.parked === true) route = undefined
     const vehicle: Vehicle = {
       id, kind, model, ...initialPose, w, d, mass, axle, wheel: 0, speed: 0, throttle: 0, brake: false,
       busNumber: model === 'bus' ? route?.busNumber : undefined,

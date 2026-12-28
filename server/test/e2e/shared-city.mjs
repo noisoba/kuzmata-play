@@ -754,6 +754,93 @@ async function talgat(browser) {
   evidence.push({ scenario: 'personal champagne and shared Talgat encounter', fan });
 }
 
+async function arrest(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  const observer = await join(b.page);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'both players see the stolen moped and a patrol', data =>
+    ride(data, 'moped-1').driver === first.id && ride(data, 'police-1').target === first.id);
+  await waitState(b.page, 'the officer approaches the wanted player', data =>
+    ride(data, 'police-1').officer?.hp > 0 && at(data, first.id).arrestTicks > 0);
+  await hold(b.page, ['w'], 650);
+  const outcome = await waitState(a.page, 'the wanted player is arrested', data =>
+    at(data).sceneVersion > at(first).sceneVersion && at(data).wanted === 0 &&
+    !at(data).vehicleId && data.effects.some(event => event.kind === 'busted'), 25_000);
+  assert.equal(ride(outcome, 'moped-1').driver, '');
+  const result = await waitState(b.page, 'the observer retains control during the arrest', data =>
+    at(data, first.id).sceneVersion === at(outcome).sceneVersion && near(at(data), at(observer)) > 1);
+  assert.equal(at(result).wanted, 0);
+  assert.ok(!result.effects.some(event => event.kind === 'busted'));
+  await a.page.locator('#outcome[data-kind="busted"]').waitFor({ state: 'visible', timeout: 2_500 });
+  assert.equal(await a.page.locator('#outcome-title').textContent(), 'BUSTED');
+  await capture([a.page, b.page], 'personal-arrest');
+  await a.page.locator('#outcome').waitFor({ state: 'hidden' });
+  await whileHeld(a.page, ['w'], () => waitState(a.page, 'the arrested player can walk again', data => near(at(data), at(outcome)) > 0.7));
+  evidence.push({ scenario: 'BUSTED is personal and control returns after arrest' });
+}
+
+async function escape(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  await join(b.page);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the observer sees the stolen moped and its patrol', data =>
+    ride(data, 'moped-1').driver === first.id && Object.values(data.state.vehicles).some(car => car.target === first.id));
+  await humanPress(a.page, 'e');
+  await waitState(a.page, 'the thief dismounts at the bar entrance', data =>
+    !at(data).vehicleId && at(data).interaction?.type === 'bar');
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the suspect goes indoors and the search starts', data =>
+    at(data, first.id).interior === 0 && at(data, first.id).searchTime > 0 && !data.render.players[first.id]);
+  const escaped = await waitState(a.page, 'the patrol ends the search and awards the escape', data =>
+    at(data).wanted === 0 && at(data).score === 75 && at(data).stats.escapes === 1, 25_000);
+  assert.equal(at(escaped).interior, 0);
+  assert.equal(escaped.effects.filter(event => event.text?.endsWith('+75 очков')).length, 1);
+  const observer = await waitState(b.page, 'the escaped player no longer has a patrol on either client', data =>
+    at(data, first.id).wanted === 0 && !Object.values(data.state.vehicles).some(car => car.target === first.id));
+  assert.equal(at(observer).score, 0);
+  assert.equal(at(observer).stats.escapes, 0);
+  await hold(a.page, ['w'], 550);
+  await waitState(a.page, 'the escaped player retains control', data => near(at(data), at(escaped)) > 0.5);
+  evidence.push({ scenario: 'the patrol loses sight indoors and awards the escape once', points: 75 });
+}
+
+async function wreck(browser) {
+  const a = await pageFor(browser);
+  const b = await pageFor(browser);
+  const first = await join(a.page);
+  const second = await join(b.page);
+  await humanPress(a.page, 'e');
+  await waitState(b.page, 'the driver takes the Tesla', data => ride(data, 'tesla-1').driver === first.id);
+  await humanPress(b.page, 'Shift+e');
+  await waitState(a.page, 'both players occupy the Tesla', data => ride(data, 'tesla-1').passenger === second.id);
+  const fire = await whileHeld(a.page, ['w'], () => waitState(a.page, 'a wall impact ignites the Tesla', data =>
+    ride(data, 'tesla-1').damage.burningAt !== undefined && data.effects.some(event => event.obstacle === 'wall')));
+  const fireAt = ride(fire, 'tesla-1').damage.burningAt;
+  await waitState(b.page, 'the passenger sees the same burning Tesla and can exit', data =>
+    ride(data, 'tesla-1').damage.burningAt === fireAt && Math.abs(ride(data, 'tesla-1').speed) < 8.5);
+  await humanPress(b.page, 'e');
+  const outside = await waitState(b.page, 'the passenger escapes the burning car', data => !at(data).vehicleId);
+  const outcome = await waitState(a.page, 'the explosion causes WASTED for the driver', data =>
+    data.effects.some(event => event.kind === 'wasted') && at(data).sceneVersion > at(first).sceneVersion && !at(data).vehicleId);
+  await a.page.locator('#outcome[data-kind="wasted"]').waitFor({ state: 'visible', timeout: 2_500 });
+  assert.equal(await a.page.locator('#outcome-title').textContent(), 'WASTED');
+  const witnessed = await waitState(b.page, 'the surviving passenger sees the same explosion', data =>
+    ride(data, 'tesla-1').damage.explodedAt === ride(outcome, 'tesla-1').damage.explodedAt &&
+    data.effects.some(event => event.kind === 'vehicleExplosion'));
+  assert.equal(at(witnessed).sceneVersion, at(outside).sceneVersion);
+  assert.ok(!witnessed.effects.some(event => event.kind === 'wasted'));
+  await capture([a.page, b.page], 'personal-wasted');
+  await a.page.locator('#outcome').waitFor({ state: 'hidden' });
+  await whileHeld(a.page, ['w'], () => waitState(a.page, 'the driver can walk after respawning', data => near(at(data), at(outcome)) > 0.7));
+  evidence.push({ scenario: 'shared vehicle fire and explosion with a personal WASTED outcome' });
+}
+
+const scenarios = { venues, portals: portal, street, controls, swat, talgat, arrest, escape, wreck };
+
 async function stopPair(city) {
   if (!city || city.exitCode !== null || city.signalCode !== null) return;
   const exited = once(city, 'exit');
@@ -763,7 +850,6 @@ async function stopPair(city) {
 
 export async function runAcceptance({ browser, loopback = false, soloOnly = false, smoke = false, scenario, artifacts } = {}) {
   const externalOrigin = process.env.KUZMATA_ORIGIN;
-  const scenarios = { venues, portals: portal, street, controls, swat, talgat };
   assert([smoke, soloOnly, scenario].filter(Boolean).length <= 1, 'Choose one scenario selector');
   assert(!scenario || Object.hasOwn(scenarios, scenario), 'Choose a supported scenario');
   const normalLayout = soloOnly || smoke;
@@ -858,7 +944,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       loopback: process.argv.includes('--browser-loopback'),
       soloOnly: process.argv.includes('--solo'),
       smoke: process.argv.includes('--smoke'),
-      scenario: ['venues', 'portals', 'street', 'controls', 'swat', 'talgat'].find(name => process.argv.includes(`--${name}`)),
+      scenario: Object.keys(scenarios).find(name => process.argv.includes(`--${name}`)),
     });
   } finally {
     if (output) console.log('Chromium', process.argv.includes('--browser-loopback') ? 'loopback' : 'HTTP/WS', resolve(output, 'shared-city.json'));
